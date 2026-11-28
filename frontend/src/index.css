@@ -1,8 +1,73 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+html {
+  font-size: clamp(16px, 0.95vw, 28px);
+}
+
 :root {
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-  color-scheme: dark;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* ByteMed Unified Design Tokens */
+  --bm-purple: #5B2BE0;
+  --bm-purple-dark: #4C1D95;
+  --bm-navy: #0F172A;
+  --bm-canvas: #F8F9FE;
+  --bm-white: #FFFFFF;
+
+  /* Purple Scale */
+  --bm-purple-50: #FAF8FF;
+  --bm-purple-100: #F3EFFE;
+  --bm-purple-200: #E4D9FD;
+  --bm-purple-300: #C4B5FD;
+  --bm-purple-400: #8B5CF6;
+  --bm-purple-500: #6D3BEB;
+  --bm-purple-600: #5B2BE0;
+  --bm-purple-700: #4C1D95;
+  --bm-purple-800: #281563;
+  --bm-purple-900: #160B3B;
+  --bm-purple-950: #140938;
+
+  /* Neutral Scale */
+  --bm-neutral-0: #FFFFFF;
+  --bm-neutral-50: #F8FAFC;
+  --bm-neutral-100: #F1F5F9;
+  --bm-neutral-200: #E2E8F0;
+  --bm-neutral-300: #CBD5E1;
+  --bm-neutral-500: #64748B;
+  --bm-neutral-600: #475569;
+  --bm-neutral-700: #334155;
+  --bm-neutral-900: #0F172A;
+
+  /* Radius Scale */
+  --bm-radius-sm: 8px;
+  --bm-radius-md: 12px;
+  --bm-radius-lg: 16px;
+  --bm-radius-xl: 22px;
+  --bm-radius-2xl: 28px;
+  --bm-radius-pill: 9999px;
+
+  /* Shadow Scale */
+  --bm-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05);
+  --bm-shadow-card: 0 4px 16px rgba(30, 16, 80, 0.04), 0 20px 50px rgba(91, 43, 224, 0.10);
+  --bm-shadow-cta: 0 6px 18px rgba(91, 43, 224, 0.24);
+  --bm-shadow-cta-hover: 0 10px 24px rgba(91, 43, 224, 0.32);
+  --bm-shadow-shell: 0 24px 70px rgba(30, 16, 80, 0.14);
+
+  /* Spacing Scale (4/8px Grid) */
+  --bm-space-1: 4px;
+  --bm-space-2: 8px;
+  --bm-space-3: 12px;
+  --bm-space-4: 16px;
+  --bm-space-5: 20px;
+  --bm-space-6: 24px;
+  --bm-space-8: 32px;
+  --bm-space-9: 36px;
+  --bm-space-10: 40px;
+  --bm-space-12: 48px;
 
   /* Specialty Tokens */
   --cat-general-bg: rgba(51, 65, 85, 0.25);
@@ -32,33 +97,32 @@
 
 body {
   margin: 0;
-  min-height: 100vh;
-  background-color: #0b0f19;
-  color: #f1f5f9;
-  background-image: 
-    radial-gradient(at 0% 0%, rgba(14, 165, 233, 0.08) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(99, 102, 241, 0.08) 0px, transparent 50%),
-    radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.05) 0px, transparent 50%);
-  background-attachment: fixed;
+  min-height: 100dvh;
+  background-color: #F5F8FA;
+  color: #172B3A;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  letter-spacing: 0;
+  word-spacing: normal;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Custom modern scrollbar */
+/* Custom modern light healthcare scrollbar */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
+  background: #F5F8FA;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(51, 65, 85, 0.8);
+  background: #CBD5E1;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 1);
+  background: #94A3B8;
 }
 
 /* Glassmorphism helpers */
@@ -117,6 +181,17 @@ body {
 
 .animate-modal-in {
   animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* AI Clinical Photo Laser Scan Animation */
+@keyframes laserScan {
+  0% { top: 0%; opacity: 0.7; }
+  50% { top: 95%; opacity: 1; }
+  100% { top: 0%; opacity: 0.7; }
+}
+
+.animate-scan {
+  animation: laserScan 2.2s ease-in-out infinite;
 }
 
 /* ByteMed Plus-Rank Token Palette (8-Bit Scale) */
@@ -205,4 +280,161 @@ body {
   background: var(--cat-orthopedics-bg);
   color: var(--cat-orthopedics-text);
   border: 1px solid var(--cat-orthopedics-border);
+}
+
+/* =========================================================================
+   ByteMed Auth Showcase Motion (transform & opacity only)
+   ========================================================================= */
+@keyframes bmFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bmFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes bmFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(14px, -16px, 0) scale(1.04);
+  }
+}
+
+@keyframes bmFloatSlowAlt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-16px, 14px, 0) scale(1.03);
+  }
+}
+
+@keyframes bmCardShake {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-6px, 0, 0);
+  }
+  40% {
+    transform: translate3d(6px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  80% {
+    transform: translate3d(4px, 0, 0);
+  }
+}
+
+.bm-animate-enter {
+  animation: bmFadeSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bm-animate-fade-in {
+  animation: bmFadeIn 260ms ease-out both;
+}
+
+.bm-hero-doctor {
+  height: clamp(540px, 88dvh, 1440px);
+  max-height: 46vw;
+}
+
+.bm-animate-float-slow {
+  animation: bmFloatSlow 20s ease-in-out infinite;
+}
+
+.bm-animate-float-slow-alt {
+  animation: bmFloatSlowAlt 24s ease-in-out infinite;
+}
+
+.bm-animate-shake {
+  animation: bmCardShake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bm-animate-enter,
+  .bm-animate-fade-in,
+  .bm-animate-float-slow,
+  .bm-animate-float-slow-alt,
+  .bm-animate-shake {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* Laptop & shorter desktop heights (max-height 820px, e.g. 1366x768 / 1280x720) */
+@media (min-width: 1024px) and (max-height: 820px) {
+  .bm-login-header {
+    padding-top: 0.75rem !important;
+    padding-bottom: 0.125rem !important;
+  }
+  .bm-login-main {
+    padding-top: 0.125rem !important;
+    padding-bottom: 0.125rem !important;
+  }
+  .bm-login-footer {
+    min-height: 2rem !important;
+    padding-top: 0.125rem !important;
+    padding-bottom: 0.375rem !important;
+  }
+  .bm-hero-doctor {
+    height: min(85dvh, 650px) !important;
+    max-height: 46vw !important;
+  }
+  .bm-features-list {
+    gap: 0.65rem !important;
+  }
+  .bm-feature-tile {
+    width: 2.75rem !important;
+    height: 2.75rem !important;
+  }
+  .bm-hero-headline {
+    font-size: clamp(1.85rem, 2.45vw, 2.9rem) !important;
+  }
+  .bm-hero-desc {
+    margin-top: 0.5rem !important;
+  }
+  .bm-login-card {
+    padding: 1.125rem 1.75rem !important;
+  }
+  .bm-login-card > * + * {
+    margin-top: 0.5rem !important;
+  }
+  .bm-login-form > * + * {
+    margin-top: 0.45rem !important;
+  }
+  .bm-login-tabs {
+    height: 2.875rem !important;
+  }
+  .bm-login-input {
+    height: 3.125rem !important;
+  }
+  .bm-login-submit {
+    height: 3.25rem !important;
+  }
+  .bm-trust-row {
+    padding-top: 0.45rem !important;
+    padding-bottom: 0.45rem !important;
+  }
+  .bm-dev-quick {
+    margin-top: 0.375rem !important;
+  }
 }

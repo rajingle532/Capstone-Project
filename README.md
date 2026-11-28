@@ -51,8 +51,8 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/rajingle532/Capstone_Project.git
-   cd Capstone_Project
+   git clone https://github.com/rajingle532/Capstone-Project.git
+   cd Capstone-Project
    ```
 
 2. **Setup Backend:**

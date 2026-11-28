@@ -1,109 +1,81 @@
 const express = require('express');
 const Query = require('../models/Query');
+const User = require('../models/User');
+const Response = require('../models/Response');
+const { analyzeQuery, generateClinicalTitle } = require('../services/aiService');
+const { logAudit } = require('../services/auditService');
+const { createNotification } = require('../services/notificationService');
+const { recordContribution } = require('../services/reputationService');
+const { emitToRole, emitBroadcast } = require('../services/realtimeBus');
+const { optionalAuth, authenticateToken, requireRole } = require('../middleware/auth');
+
 const router = express.Router();
 
-const EMERGENCY_KEYWORDS = [
-  'chest pain', 'bleeding', 'heart attack', 'stroke', 
-  'unconscious', 'breathing difficulty', 'difficulty breathing', 
-  'severe burn', 'head injury', 'slurred speech', 'seizure', 'fainting'
-];
-
-const CATEGORY_KEYWORDS = {
-  Cardiology: [
-    'chest', 'heart', 'palpitation', 'pulse', 'cardiac', 
-    'blood pressure', 'tightness in chest', 'angina', 'fluttering', 'arrhythmia'
-  ],
-  Dermatology: [
-    'skin', 'rash', 'itch', 'itching', 'mole', 'acne', 
-    'eczema', 'psoriasis', 'bump', 'redness', 'lesion', 
-    'peeling', 'blister', 'hives', 'scalp', 'hair loss', 'spot'
-  ],
-  Neurology: [
-    'headache', 'migraine', 'dizzy', 'dizziness', 'vertigo', 
-    'numb', 'numbness', 'tingling', 'nerve', 'vision blur', 
-    'memory', 'tremor', 'neuropathy', 'confusion', 'faint'
-  ],
-  Pediatrics: [
-    'child', 'baby', 'infant', 'toddler', 'kid', 'son', 
-    'daughter', 'pediatric', 'teething', 'growth', 'colic'
-  ],
-  Orthopedics: [
-    'bone', 'joint', 'knee', 'back pain', 'spine', 'fracture', 
-    'wrist', 'ankle', 'shoulder', 'ligament', 'muscle', 'sprain', 
-    'strain', 'swollen joint', 'arthritis', 'tendon', 'hip', 'neck pain'
-  ]
-};
-
-// AI Engine: Auto-Categorize from natural patient language
-const analyzeCategory = (text) => {
-  const lower = text.toLowerCase();
-  const scores = {};
-
-  for (const [cat, words] of Object.entries(CATEGORY_KEYWORDS)) {
-    scores[cat] = 0;
-    for (const word of words) {
-      if (lower.includes(word)) {
-        scores[cat] += 1;
-      }
-    }
-  }
-
-  let bestCategory = 'General';
-  let maxScore = 0;
-  for (const [cat, score] of Object.entries(scores)) {
-    if (score > maxScore) {
-      maxScore = score;
-      bestCategory = cat;
-    }
-  }
-
-  const confidenceScore = maxScore > 0 ? Math.min(0.98, 0.72 + maxScore * 0.08) : 0.85;
-  return { category: bestCategory, confidenceScore: parseFloat(confidenceScore.toFixed(2)) };
-};
-
-// AI Engine: Auto-Generate Clinical Summary / Title from patient description
-const generateClinicalTitle = (description, category) => {
-  if (!description) return `Inquiry regarding ${category} health`;
-
-  // Clean conversational fluff (e.g. "Hi doctor, I am having...", "For the past 3 days I noticed...")
-  let cleaned = description
-    .replace(/^(hello|hi|hey|dear)\s+(doctor|doc|team|dr)?[,\.\s]*/i, '')
-    .replace(/^(i am|i'm|i have been|i've been|having|experiencing|noticed)\s+/i, '')
-    .replace(/^(please help|help me|can someone tell me)\s+/i, '')
-    .trim();
-
-  // Capitalize first letter
-  if (cleaned.length > 0) {
-    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-  }
-
-  // Extract the first key sentence or first 12-15 words
-  const firstSentence = cleaned.split(/[\.\n!?]/)[0].trim();
-  const words = firstSentence.split(/\s+/);
-
-  if (words.length <= 12 && words.join(' ').length > 10) {
-    return words.join(' ');
-  }
-
-  const trimmed = words.slice(0, 10).join(' ');
-  return trimmed ? `${trimmed}...` : `Patient Report (${category})`;
-};
-
-// AI Engine: Emergency Triage
-const analyzeEmergency = (text) => {
-  const lower = text.toLowerCase();
-  const matched = EMERGENCY_KEYWORDS.filter(kw => lower.includes(kw));
-  const isEmergency = matched.length > 0;
-  return {
-    isEmergency,
-    matchedKeywords: matched,
-    confidenceScore: isEmergency ? 0.96 : 0.90
-  };
-};
-
-router.post('/', async (req, res) => {
+/**
+ * Preview AI Triage & Categorization in real-time before patient submits
+ */
+router.post('/simulate-triage', (req, res) => {
   try {
-    let { description, title, category, patientId } = req.body;
+    const { title, description, transcript, imageObservations } = req.body;
+    const analysis = analyzeQuery({ title, description, transcript, imageObservations });
+    res.json(analysis);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Simulate Voice Speech-to-Text Transcription with confidence (Doc 1: Sec 6, Doc 3: Sec 3)
+ */
+router.post('/transcribe-voice', (req, res) => {
+  try {
+    const { voiceSampleType } = req.body;
+    const samples = {
+      cardio: {
+        transcript: 'I have been experiencing a sudden heaviness in my chest since this afternoon, and it tingles down my left arm when I exert myself.',
+        confidence: 0.96,
+        audioUrl: 'mock_audio_sample_cardio.wav'
+      },
+      derm: {
+        transcript: 'I developed this circular reddish ring on my forearm after yard work. It has a raised scaly border and itches intermittently.',
+        confidence: 0.94,
+        audioUrl: 'mock_audio_sample_derm.wav'
+      },
+      neuro: {
+        transcript: 'Severe throbbing migraine centered behind my left temple for three days. Bright lights and computer screens make it much worse.',
+        confidence: 0.93,
+        audioUrl: 'mock_audio_sample_neuro.wav'
+      },
+      general: {
+        transcript: 'Running a low-grade fever with muscle aches and a persistent dry cough for the past four days.',
+        confidence: 0.95,
+        audioUrl: 'mock_audio_sample_general.wav'
+      }
+    };
+
+    const result = samples[voiceSampleType] || samples.general;
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Create a new patient query with multi-modal attachments & AI categorization pipeline
+ * Supports both minimal { description, patientId } payload and full multi-modal payload
+ */
+router.post('/', authenticateToken, async (req, res) => {
+  try {
+    let { 
+      title, 
+      description, 
+      category, 
+      patientId, 
+      isAnonymous = false,
+      voiceData = null, 
+      images = [] 
+    } = req.body;
+    patientId = req.user.role === 'ADMIN' && patientId ? patientId : req.user._id.toString();
 
     if (!description || !description.trim()) {
       return res.status(400).json({ message: 'Please describe what you are experiencing.' });
@@ -111,44 +83,331 @@ router.post('/', async (req, res) => {
 
     const patientText = description.trim();
 
-    // 1. AI Categorization (if not manually specified)
-    const categoryAnalysis = analyzeCategory(patientText);
-    const finalCategory = category && category !== 'General' ? category : categoryAnalysis.category;
+    // Verify patient if ID is provided
+    let patient = null;
+    if (patientId) {
+      patient = await User.findById(patientId);
+    }
 
-    // 2. AI Clinical Title Synthesis (if not manually specified)
-    const finalTitle = title && title.trim().length > 3 
-      ? title.trim() 
+    // Run AI Categorization & Safety-Routing pipeline
+    const aiAnalysis = analyzeQuery({
+      title: title || '',
+      description: patientText,
+      transcript: voiceData?.transcript || '',
+      imageObservations: images.map(img => img.aiObservation || '')
+    });
+
+    // Auto-select category if not specified or General
+    const finalCategory = (category && category !== 'General') ? category : aiAnalysis.predictedCategory;
+
+    // Auto-generate title if missing or too short
+    const finalTitle = (title && title.trim().length > 3)
+      ? title.trim()
       : generateClinicalTitle(patientText, finalCategory);
-
-    // 3. AI Emergency Triage
-    const triageAnalysis = analyzeEmergency(patientText);
 
     const query = new Query({
       title: finalTitle,
       description: patientText,
       category: finalCategory,
-      patientId,
+      patientId: patientId || patient?._id,
+      isAnonymous,
+      media: {
+        voice: voiceData ? {
+          hasVoice: true,
+          audioUrl: voiceData.audioUrl || 'simulated_patient_audio.wav',
+          transcript: voiceData.transcript,
+          transcriptConfidence: voiceData.confidence || 0.94,
+          isEditedByPatient: voiceData.isEdited || false
+        } : { hasVoice: false },
+        images: images.map(img => ({
+          url: img.url,
+          label: img.label || 'Patient Clinical Upload',
+          aiObservation: img.aiObservation || 'Image attached for physician visual triage'
+        }))
+      },
+      // Both legacy and modern AI contracts populated
       aiTriage: {
-        isEmergency: triageAnalysis.isEmergency,
-        confidenceScore: triageAnalysis.confidenceScore
-      }
+        isEmergency: aiAnalysis.isEmergency,
+        confidenceScore: aiAnalysis.confidenceScore
+      },
+      aiCategorization: {
+        ...aiAnalysis,
+        predictedCategory: finalCategory
+      },
+      status: 'OPEN'
     });
 
     await query.save();
+
+    // Log to Audit trail
+    if (patientId) {
+      await logAudit({
+        actorId: patientId,
+        actorRole: 'PATIENT',
+        action: 'QUERY_PUBLISHED',
+        targetType: 'QUERY',
+        targetId: query._id,
+        details: { title: finalTitle, category: finalCategory, isEmergency: aiAnalysis.isEmergency }
+      });
+    }
+
+    // Notify verified doctors in this category
+    const doctorsInSpecialty = await User.find({
+      role: 'DOCTOR',
+      status: 'VERIFIED',
+      $or: [{ specialty: finalCategory }, { specialty: 'General' }]
+    }).limit(10);
+
+    for (const doc of doctorsInSpecialty) {
+      await createNotification({
+        recipientId: doc._id,
+        title: `🩺 New ${finalCategory} Case Published`,
+        message: `A patient published an inquiry: "${finalTitle}". Clinical AI categorized it as ${finalCategory}.`,
+        type: 'QUERY_PUBLISHED',
+        link: '/doctor'
+      });
+    }
+
+    emitToRole('DOCTOR', 'query:created', { queryId: query._id, category: finalCategory });
     res.status(201).json(query);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.get('/', async (req, res) => {
+/**
+ * Get queries with category filter, search, and status
+ * Compatible with community feed and doctor dashboard
+ */
+router.get('/', optionalAuth, async (req, res) => {
   try {
-    const { category } = req.query;
-    const filter = { status: 'OPEN' };
-    if (category) filter.category = category;
+    const { category, patientId, status, myOnly } = req.query;
+    const filter = { moderationStatus: { $ne: 'HIDDEN' } };
 
-    const queries = await Query.find(filter).populate('patientId', 'name').sort({ createdAt: -1 });
-    res.json(queries);
+    // Explicit patient filter or private view
+    if (patientId) {
+      filter.patientId = patientId;
+    } else if (myOnly === 'true' && req.user && req.user.role === 'PATIENT') {
+      filter.patientId = req.user._id;
+    }
+
+    if (category && category !== 'All') {
+      filter.category = category;
+    }
+    if (status) {
+      filter.status = status;
+    }
+
+    const queries = await Query.find(filter)
+      .populate('patientId', 'name')
+      .populate('followUps.patientId', 'name')
+      .populate('followUps.doctorId', 'name specialty plusRank rankNumber')
+      .sort({ createdAt: -1 });
+
+    // Handle anonymity: if isAnonymous is true, hide patient name for other users
+    const sanitizedQueries = queries.map(q => {
+      const obj = q.toObject();
+      // Ensure aiTriage is always present for legacy frontend consumers
+      if (!obj.aiTriage) {
+        obj.aiTriage = {
+          isEmergency: obj.aiCategorization?.isEmergency || false,
+          confidenceScore: obj.aiCategorization?.confidenceScore || 0.85
+        };
+      }
+      if (obj.isAnonymous && obj.patientId) {
+        const isSelf = req.user && req.user._id.toString() === obj.patientId._id.toString();
+        if (!isSelf) {
+          obj.patientId = { _id: obj.patientId._id, name: 'Anonymous Patient' };
+        }
+      }
+      return obj;
+    });
+
+    res.json(sanitizedQueries);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Get single query by ID
+ */
+router.get('/:id', optionalAuth, async (req, res) => {
+  try {
+    const query = await Query.findById(req.params.id)
+      .populate('patientId', 'name')
+      .populate('followUps.patientId', 'name')
+      .populate('followUps.doctorId', 'name specialty plusRank rankNumber');
+    if (!query) return res.status(404).json({ message: 'Query not found' });
+
+    const obj = query.toObject();
+    if (!obj.aiTriage) {
+      obj.aiTriage = {
+        isEmergency: obj.aiCategorization?.isEmergency || false,
+        confidenceScore: obj.aiCategorization?.confidenceScore || 0.85
+      };
+    }
+    if (obj.isAnonymous && obj.patientId) {
+      const isSelf = req.user && req.user._id.toString() === obj.patientId._id.toString();
+      if (!isSelf) {
+        obj.patientId = { _id: obj.patientId._id, name: 'Anonymous Patient' };
+      }
+    }
+    res.json(obj);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Patient asks a follow-up question (Doc 1: Sec 6, 8; Doc 3: Sec 3)
+ */
+router.post('/:id/follow-up', authenticateToken, async (req, res) => {
+  try {
+    const { question } = req.body;
+    const patientId = req.user._id.toString();
+    if (!question || !question.trim()) {
+      return res.status(400).json({ message: 'Question cannot be empty' });
+    }
+
+    const query = await Query.findById(req.params.id);
+    if (!query) return res.status(404).json({ message: 'Query not found' });
+
+    query.followUps.push({
+      patientId,
+      question: question.trim(),
+      createdAt: new Date()
+    });
+
+    await query.save();
+
+    // Audit log
+    await logAudit({
+      actorId: patientId,
+      actorRole: 'PATIENT',
+      action: 'QUERY_FOLLOWUP_CREATED',
+      targetType: 'QUERY',
+      targetId: query._id,
+      details: { question: question.substring(0, 100) }
+    });
+
+    // Notify doctors who responded to this query
+    const responses = await Response.find({ queryId: query._id });
+    const doctorIds = [...new Set(responses.map(r => r.doctorId.toString()))];
+
+    for (const docId of doctorIds) {
+      await createNotification({
+        recipientId: docId,
+        title: '❓ Patient Asked a Follow-Up Question',
+        message: `A patient requested clinical clarification on "${query.title}": "${question.substring(0, 80)}..."`,
+        type: 'QUERY_PUBLISHED',
+        link: '/doctor'
+      });
+    }
+
+    const populated = await Query.findById(query._id)
+      .populate('patientId', 'name')
+      .populate('followUps.patientId', 'name')
+      .populate('followUps.doctorId', 'name specialty plusRank rankNumber');
+
+    emitBroadcast('query:updated', { queryId: query._id });
+    res.status(201).json(populated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Verified Doctor replies to patient follow-up question (Doc 1: Sec 8, Doc 3: Sec 3)
+ */
+router.post('/:id/follow-up/:followUpId/reply', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+  try {
+    const { reply } = req.body;
+    const doctorId = req.user.role === 'ADMIN' && req.body.doctorId ? req.body.doctorId : req.user._id.toString();
+    if (!reply || !reply.trim()) {
+      return res.status(400).json({ message: 'Reply cannot be empty' });
+    }
+
+    const doctor = await User.findById(doctorId);
+    if (!doctor || doctor.role !== 'DOCTOR' || doctor.status !== 'VERIFIED') {
+      return res.status(403).json({ message: 'Only verified physicians can reply to patient follow-ups.' });
+    }
+
+    const query = await Query.findById(req.params.id);
+    if (!query) return res.status(404).json({ message: 'Query not found' });
+
+    const followUp = query.followUps.id(req.params.followUpId);
+    if (!followUp) return res.status(404).json({ message: 'Follow-up question not found' });
+
+    followUp.doctorId = doctorId;
+    followUp.reply = reply.trim();
+    followUp.repliedAt = new Date();
+
+    await query.save();
+
+    // Record in Contribution Ledger for the doctor
+    await recordContribution({
+      doctorId,
+      contributionType: 'FOLLOW_UP_REPLY',
+      referenceId: query._id,
+      aiEvaluation: null,
+      feedback: null
+    });
+
+    // Audit log
+    await logAudit({
+      actorId: doctorId,
+      actorRole: 'DOCTOR',
+      action: 'QUERY_FOLLOWUP_REPLIED',
+      targetType: 'QUERY',
+      targetId: query._id,
+      details: { followUpId: followUp._id, replySummary: reply.substring(0, 100) }
+    });
+
+    // Notify patient
+    if (query.patientId) {
+      await createNotification({
+        recipientId: query.patientId,
+        title: '🩺 Physician Replied to Your Follow-Up',
+        message: `Dr. ${doctor.name} (${doctor.plusRank}) provided clarification to your question on "${query.title}".`,
+        type: 'RESPONSE_RECEIVED',
+        link: '/patient'
+      });
+    }
+
+    const populated = await Query.findById(query._id)
+      .populate('patientId', 'name')
+      .populate('followUps.patientId', 'name')
+      .populate('followUps.doctorId', 'name specialty plusRank rankNumber');
+
+    emitBroadcast('query:updated', { queryId: query._id });
+    res.json(populated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Close or Resolve query
+ */
+router.put('/:id/status', authenticateToken, async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!['OPEN', 'ANSWERED', 'RESOLVED', 'CLOSED'].includes(status)) {
+      return res.status(400).json({ message: 'Invalid status' });
+    }
+
+    const existingQuery = await Query.findById(req.params.id);
+    if (!existingQuery) return res.status(404).json({ message: 'Query not found' });
+
+    const isOwner = existingQuery.patientId?.toString() === req.user._id.toString();
+    if (!isOwner && !['DOCTOR', 'ADMIN'].includes(req.user.role)) {
+      return res.status(403).json({ message: 'Unauthorized status update on inquiry.' });
+    }
+
+    existingQuery.status = status;
+    await existingQuery.save();
+    res.json(existingQuery);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

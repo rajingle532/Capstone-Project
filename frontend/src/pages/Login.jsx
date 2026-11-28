@@ -2,55 +2,85 @@ import React, { useState, useContext } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useNavigate, Link } from 'react-router-dom';
-import { 
-  HeartPulse, Lock, Mail, ArrowRight, UserCheck, Stethoscope, 
-  Clock, Eye, EyeOff, ShieldCheck, Sparkles, Activity, Video, Award 
+import {
+  HeartPulse,
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Share2,
+  Video,
+  BarChart3,
+  User,
+  Users,
+  ArrowRight,
+  Stethoscope,
+  AlertCircle,
+  Check,
+  ChevronDown,
 } from 'lucide-react';
-import Button from '../components/ui/Button';
-import RankBadge from '../components/ui/RankBadge';
+import doctorImg from '../assets/doctor.webp';
 
-const DEMO_USERS = [
+const DEMO_ACCOUNTS = [
   {
     role: 'PATIENT',
-    name: 'Alice Johnson',
-    email: 'patient.alice@bytemed.com',
     label: 'Patient Alice',
-    badge: 'Patient',
-    desc: 'Ask inquiries & book live consults',
-    icon: UserCheck,
-    color: 'text-cyan-400',
-    borderColor: 'hover:border-cyan-500/50'
+    email: 'patient.alice@bytemed.com',
+    pass: 'password123',
   },
   {
     role: 'DOCTOR',
-    name: 'Dr. Eleanor Smith',
+    label: 'Dr. Smith (Master)',
     email: 'doctor.smith@bytemed.com',
-    label: 'Dr. Smith',
-    badge: 'Plus 8 Master',
-    desc: 'Verified Doctor, Live Available',
-    icon: Stethoscope,
-    color: 'text-amber-400',
-    borderColor: 'hover:border-amber-500/50'
+    pass: 'password123',
   },
   {
     role: 'DOCTOR',
-    name: 'Dr. Sarah Connor',
+    label: 'Dr. Connor (Pending)',
     email: 'doctor.pending@bytemed.com',
-    label: 'Dr. Connor',
-    badge: 'Pending Review',
-    desc: 'Simulate Admin verification pipeline',
-    icon: Clock,
-    color: 'text-indigo-400',
-    borderColor: 'hover:border-indigo-500/50'
-  }
+    pass: 'password123',
+  },
+  {
+    role: 'ADMIN',
+    label: 'Admin Sarah (Ops)',
+    email: 'admin@bytemed.com',
+    pass: 'admin123',
+  },
+];
+
+const FEATURES = [
+  {
+    title: 'AI Clinical Routing',
+    desc: 'Smart symptom categorization & skin photo triage.',
+    icon: Share2,
+  },
+  {
+    title: 'Verified Physicians',
+    desc: 'Licensed physicians provide reliable clinical guidance.',
+    icon: ShieldCheck,
+  },
+  {
+    title: 'Live Consultations',
+    desc: 'On-demand 1-on-1 HD video consultations with doctors.',
+    icon: Video,
+  },
+  {
+    title: 'Plus-Rank System',
+    desc: 'Recognizes valuable community contributions (Plus 1–8).',
+    icon: BarChart3,
+  },
 ];
 
 const Login = () => {
+  const [role, setRole] = useState('PATIENT'); // 'PATIENT' | 'DOCTOR'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
   const { login } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
@@ -58,11 +88,20 @@ const Login = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    if (!email.trim() || !password.trim()) {
+      setError('Please provide both email and password.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const user = await login(email, password);
+      const user = await login(email.trim(), password.trim());
       toast.success(`Welcome back, ${user.role === 'DOCTOR' ? 'Dr. ' : ''}${user.name}!`);
-      if (user.role === 'DOCTOR') {
+
+      if (user.role === 'ADMIN' || user.role === 'MODERATOR') {
+        navigate('/admin');
+      } else if (user.role === 'DOCTOR') {
         navigate('/doctor');
       } else {
         navigate('/patient');
@@ -76,261 +115,588 @@ const Login = () => {
     }
   };
 
-  const handleDemoFill = (demoEmail, demoPass) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
+  const handleDemoFill = (acc) => {
+    setEmail(acc.email);
+    setPassword(acc.pass);
+    setRole(acc.role);
     setError('');
+    toast.info(`Filled credentials for ${acc.label}`);
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center relative overflow-hidden px-4 py-8 sm:px-6 lg:px-8">
-      
-      {/* Background Ambient Glow Orbs */}
-      <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-cyan-500/10 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 w-[500px] h-[500px] bg-indigo-500/10 rounded-full blur-[120px] pointer-events-none" />
+    <div
+      className="w-full min-h-[100dvh] overflow-x-hidden relative flex flex-col font-sans tracking-normal selection:bg-[#6D3BEB]/25 selection:text-white"
+      style={{
+        letterSpacing: '0',
+        wordSpacing: 'normal',
+        background: 'linear-gradient(180deg, #f6f3ff 0%, #ffffff 100%)',
+      }}
+    >
+      {/* =========================================================================
+          1. FULL-BLEED BACKGROUND STAGE (Touches all 4 viewport edges up to 3440px+)
+         ========================================================================= */}
+      <div className="hidden lg:block absolute inset-0 pointer-events-none select-none overflow-hidden z-0">
+        {/* Deep Navy-to-Purple Base Backdrop */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: 'linear-gradient(135deg, #12082b 0%, #24105f 52%, #4c1d95 100%)',
+          }}
+        />
 
-      <div className="max-w-6xl w-full mx-auto grid lg:grid-cols-12 gap-8 lg:gap-12 items-center relative z-10">
-        
-        {/* Left Showcase Panel: ByteMed's Three Pillars */}
-        <div className="lg:col-span-6 space-y-6 text-left">
-          
-          {/* Brand Header */}
-          <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-cyan-500 to-indigo-600 flex items-center justify-center shadow-xl shadow-cyan-500/25">
-              <HeartPulse className="w-7 h-7 text-white animate-pulse" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="font-extrabold text-2xl tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
-                  Byte<span className="text-cyan-400">Med</span>
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 tracking-wider uppercase">
-                  Community Health
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">Community-first physician response & telehealth</p>
-            </div>
+        {/* Subtle Slow-Floating Radial Glow Orbs on Dark Left Canvas */}
+        <div
+          className="bm-animate-float-slow absolute -top-32 -left-24 w-[38rem] h-[38rem] rounded-full blur-[95px] opacity-25"
+          style={{
+            background: 'radial-gradient(circle, #8b5cf6 0%, transparent 70%)',
+          }}
+        />
+        <div
+          className="bm-animate-float-slow-alt absolute top-[45%] left-[10%] w-[32rem] h-[32rem] rounded-full blur-[100px] opacity-20"
+          style={{
+            background: 'radial-gradient(circle, #6d28d9 0%, transparent 72%)',
+          }}
+        />
+        <div
+          className="bm-animate-float-slow absolute -bottom-28 left-[28%] w-[30rem] h-[30rem] rounded-full blur-[95px] opacity-20"
+          style={{
+            background: 'radial-gradient(circle, #a78bfa 0%, transparent 72%)',
+          }}
+        />
+
+        {/* Full-Height SVG Curve framing Hero Doctor + Light Right Stage */}
+        <svg
+          className="absolute inset-0 w-full h-full"
+          viewBox="0 0 1600 900"
+          fill="none"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="bmSwooshGrad" x1="1120" y1="-40" x2="760" y2="940" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.92" />
+              <stop offset="50%" stopColor="#a78bfa" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#c4b5fd" stopOpacity="0.9" />
+            </linearGradient>
+
+            <linearGradient id="bmRightBgGrad" x1="840" y1="0" x2="1600" y2="900" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#f6f3ff" />
+              <stop offset="50%" stopColor="#fbfaff" />
+              <stop offset="100%" stopColor="#ffffff" />
+            </linearGradient>
+
+            <radialGradient id="bmCardHaloGrad" cx="84%" cy="52%" r="32%">
+              <stop offset="0%" stopColor="#ddd6fe" stopOpacity="0.68" />
+              <stop offset="55%" stopColor="#ede9fe" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </radialGradient>
+
+            <radialGradient id="bmTopRightHalo" cx="94%" cy="8%" r="28%">
+              <stop offset="0%" stopColor="#e9d5ff" stopOpacity="0.55" />
+              <stop offset="65%" stopColor="#f3e8ff" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </radialGradient>
+
+            <pattern id="bmRightDotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1.25" fill="rgba(109, 40, 217, 0.075)" />
+            </pattern>
+          </defs>
+
+          {/* Graceful Sweeping C-Arc around Left Side of Doctor Portrait */}
+          <path
+            d="M 1140 -60 C 805 210, 745 535, 825 960"
+            stroke="url(#bmSwooshGrad)"
+            strokeWidth="185"
+            strokeLinecap="round"
+          />
+
+          {/* Light Gradient Right Canvas */}
+          <path
+            d="M 1185 -25 C 855 220, 795 540, 878 930 L 1600 930 L 1600 -25 Z"
+            fill="url(#bmRightBgGrad)"
+          />
+
+          {/* Faint Dot-Grid + 2 Soft Radial Purple Glows on Right Stage */}
+          <path
+            d="M 1185 -25 C 855 220, 795 540, 878 930 L 1600 930 L 1600 -25 Z"
+            fill="url(#bmRightDotGrid)"
+          />
+          <rect x="820" y="0" width="780" height="900" fill="url(#bmCardHaloGrad)" />
+          <rect x="900" y="0" width="700" height="550" fill="url(#bmTopRightHalo)" />
+        </svg>
+      </div>
+
+      {/* =========================================================================
+          2. FULL-WIDTH INNER STAGE (max-w 2400px, balanced fluid side padding)
+         ========================================================================= */}
+      <div className="relative z-10 w-full max-w-[2400px] mx-auto px-[clamp(20px,4.5vw,120px)] flex-1 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_1fr_auto] min-h-[100dvh]">
+        {/* -----------------------------------------------------------------------
+            HERO DOCTOR STAGE (>=1280px: Anchored to absolute bottom=0, positioned cleanly
+            around 54% viewport so left elbow stays clear of Col 1 text)
+           ----------------------------------------------------------------------- */}
+        <div
+          className="hidden xl:block absolute bottom-0 left-[54%] -translate-x-1/2 w-[min(44vw,66rem)] h-full pointer-events-none select-none z-10 overflow-visible"
+          aria-hidden="true"
+        >
+          {/* Decorative Aura, Concentric Rings & Masked Dot-Grid Behind Doctor */}
+          <div className="absolute bottom-[6%] left-1/2 -translate-x-1/2 w-[min(40vw,52rem)] h-[min(40vw,52rem)] flex items-center justify-center">
+            <div
+              className="absolute inset-0 opacity-20"
+              style={{
+                backgroundImage:
+                  'radial-gradient(rgba(255, 255, 255, 0.45) 1.25px, transparent 1.25px)',
+                backgroundSize: '22px 22px',
+                maskImage: 'radial-gradient(circle, black 12%, transparent 66%)',
+                WebkitMaskImage: 'radial-gradient(circle, black 12%, transparent 66%)',
+              }}
+            />
+
+            <div
+              className="w-[82%] h-[82%] rounded-full blur-3xl opacity-85"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(237,233,254,0.58) 0%, rgba(167,139,250,0.22) 50%, transparent 72%)',
+              }}
+            />
+
+            <div className="absolute w-[64%] h-[64%] rounded-full border border-white/[0.08]" />
+            <div className="absolute w-[84%] h-[84%] rounded-full border border-white/[0.06]" />
           </div>
 
-          <div>
-            <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
-              Collaborative healthcare <br />
-              <span className="bg-gradient-to-r from-cyan-400 via-teal-300 to-indigo-400 bg-clip-text text-transparent">
-                powered by doctors & AI.
-              </span>
-            </h1>
-            <p className="mt-3 text-sm text-slate-300 leading-relaxed max-w-lg">
-              Patients describe symptoms naturally in one simple paragraph. Verified physicians provide version-controlled guidance or instantaneous on-demand video consultations.
-            </p>
+          {/* Hero Physician Image (Runs cleanly to viewport bottom=0, explicit CSS height in index.css) */}
+          <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex items-end justify-center">
+            <img
+              src={doctorImg}
+              alt="Smiling ByteMed physician wearing a white coat and stethoscope"
+              width={700}
+              height={1004}
+              loading="eager"
+              fetchPriority="high"
+              decoding="sync"
+              className="bm-animate-fade-in bm-hero-doctor w-auto max-w-none object-contain object-bottom"
+              style={{
+                animationDelay: '0ms',
+                filter: 'drop-shadow(0 30px 60px rgba(20, 8, 60, 0.42))',
+              }}
+            />
           </div>
-
-          {/* Three Core Architectural Pillars */}
-          <div className="space-y-3.5 pt-2">
-            
-            {/* Pillar 1: AI Clinical Triage */}
-            <div className="p-3.5 rounded-2xl glass-panel border border-slate-800/80 hover:border-cyan-500/40 transition-all flex items-start space-x-3.5 group">
-              <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center text-cyan-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-xs font-bold text-white flex items-center gap-2">
-                  <span>AI Clinical Triage</span>
-                  <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded">Real-Time</span>
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                  Automatic specialty routing, clinical title synthesis, and immediate emergency screening (911 escalation gate).
-                </p>
-              </div>
-            </div>
-
-            {/* Pillar 2: 8-Bit Plus-Rank Ladder */}
-            <div className="p-3.5 rounded-2xl glass-panel border border-slate-800/80 hover:border-amber-500/40 transition-all flex items-start space-x-3.5 group">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform">
-                <Award className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-xs font-bold text-white flex items-center gap-2">
-                  <span>8-Bit Plus-Rank System</span>
-                  <span className="text-[10px] font-mono text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded">Byte = 8 Bits</span>
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                  Physicians advance through 8 contribution tiers (Plus 1 to Plus 8 Master) based on verified helpfulness ratings.
-                </p>
-              </div>
-            </div>
-
-            {/* Pillar 3: On-Demand Video Consultations */}
-            <div className="p-3.5 rounded-2xl glass-panel border border-slate-800/80 hover:border-emerald-500/40 transition-all flex items-start space-x-3.5 group">
-              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 flex-shrink-0 mt-0.5 group-hover:scale-110 transition-transform">
-                <Video className="w-4 h-4" />
-              </div>
-              <div>
-                <h2 className="text-xs font-bold text-white flex items-center gap-2">
-                  <span>Instant Telehealth Consultations</span>
-                  <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">Atomic Lock</span>
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
-                  Real-time camera feed with in-call clinical notes drawer and server-enforced atomic availability lock to avoid double-booking.
-                </p>
-              </div>
-            </div>
-
-          </div>
-
-          {/* Quick Metrics */}
-          <div className="grid grid-cols-3 gap-3 pt-2">
-            <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-center">
-              <div className="text-base font-extrabold text-white">8 Ranks</div>
-              <div className="text-[10px] text-slate-400">Byte Contribution</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-center">
-              <div className="text-base font-extrabold text-cyan-400">6 Specialties</div>
-              <div className="text-[10px] text-slate-400">Clinical Coverage</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800/80 text-center">
-              <div className="text-base font-extrabold text-emerald-400">100% Free</div>
-              <div className="text-[10px] text-slate-400">Community Access</div>
-            </div>
-          </div>
-
         </div>
 
-        {/* Right Authentication Card */}
-        <div className="lg:col-span-6">
-          <div className="glass-panel-elevated rounded-3xl p-6 sm:p-8 border border-slate-800/90 shadow-2xl space-y-6">
-            
-            <div>
-              <h2 className="text-xl font-extrabold text-white tracking-tight">
-                Sign In to ByteMed
-              </h2>
-              <p className="text-xs text-slate-400 mt-1">
-                Access your consultation portal or physician command center.
-              </p>
+        {/* Soft Bottom Gradient Scrim Under Left Footer Text (Above Doctor z-10, Below Footer z-30) */}
+        <div
+          className="hidden lg:block pointer-events-none fixed inset-x-0 bottom-0 h-[4.5rem] z-20"
+          style={{
+            background:
+              'linear-gradient(to top, rgba(18, 8, 43, 0.72) 0%, rgba(18, 8, 43, 0.25) 55%, transparent 100%)',
+            maskImage: 'linear-gradient(to right, black 0%, black 52%, transparent 66%)',
+            WebkitMaskImage: 'linear-gradient(to right, black 0%, black 52%, transparent 66%)',
+          }}
+          aria-hidden="true"
+        />
+
+        {/* -----------------------------------------------------------------------
+            ROW 1: HEADER ROW (Logo only on Desktop; Compact Logo+Pill on <1024px)
+           ----------------------------------------------------------------------- */}
+        <header
+          className="bm-login-header bm-animate-enter relative z-20 -mx-[clamp(20px,4.5vw,120px)] px-[clamp(20px,4.5vw,120px)] py-[0.875rem] lg:mx-0 lg:px-0 lg:pt-[clamp(20px,2.2vw,44px)] lg:pb-[0.375rem] bg-gradient-to-r from-[#12082b] via-[#24105f] to-[#4c1d95] lg:bg-none flex flex-wrap items-center justify-between lg:justify-start gap-[0.75rem] min-w-0"
+          style={{ animationDelay: '0ms' }}
+        >
+          <div className="flex items-center gap-[0.75rem]">
+            <div className="w-[2.75rem] h-[2.75rem] xl:w-[3rem] xl:h-[3rem] rounded-[0.875rem] bg-gradient-to-tr from-[#6d28d9] to-[#9333ea] flex items-center justify-center shadow-lg shadow-purple-950/50 border border-white/25 shrink-0">
+              <HeartPulse className="w-[1.5rem] h-[1.5rem] text-white" strokeWidth={2.2} />
+            </div>
+            <span className="text-[1.5rem] xl:text-[1.85rem] font-extrabold leading-none tracking-[-0.015em]">
+              <span className="text-white">Byte</span>
+              <span className="text-[#DDD6FE]">Med</span>
+            </span>
+          </div>
+
+          <div className="inline-flex lg:hidden items-center gap-[0.5rem] px-[0.75rem] py-[0.375rem] rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[0.8125rem] sm:text-[0.875rem] font-medium text-white/95">
+            <Users className="w-[0.9375rem] h-[0.9375rem] text-[#DDD6FE] shrink-0" strokeWidth={1.8} />
+            <span>Community Healthcare Platform</span>
+          </div>
+        </header>
+
+        {/* -----------------------------------------------------------------------
+            ROW 2: MAIN ROW
+            - >=1280px: minmax(0,1.2fr) minmax(0,1fr) minmax(0,0.95fr)
+            - 1024-1279px: 2 columns (text + card), smaller doctor at bottom-right of left col
+            - <1024px: single centered card column
+           ----------------------------------------------------------------------- */}
+        <main className="bm-login-main relative z-20 grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.95fr)] gap-x-[clamp(24px,2.5vw,64px)] items-center py-[clamp(8px,1.4vh,24px)] min-w-0 min-h-0">
+          {/* COLUMN 1: TEXT ZONE (Shares exact left x-position with header & footer) */}
+          <div className="hidden lg:flex flex-col justify-between xl:justify-center justify-self-start w-full min-w-0 z-20">
+            <div className="space-y-[clamp(14px,1.5vw,28px)]">
+              {/* Eyebrow Pill Directly Above Headline */}
+              <div
+                className="bm-animate-enter inline-flex items-center gap-[0.5rem] px-[1rem] py-[0.4rem] rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[0.875rem] xl:text-[0.9375rem] font-medium text-white/95"
+                style={{ animationDelay: '30ms' }}
+              >
+                <Users className="w-[1rem] h-[1rem] text-[#DDD6FE] shrink-0" strokeWidth={1.85} />
+                <span>Community Healthcare Platform</span>
+              </div>
+
+              {/* Exact 3-Line Desktop Headline + Fluid Description */}
+              <div
+                className="bm-animate-enter space-y-[clamp(12px,1.2vw,22px)]"
+                style={{ animationDelay: '50ms' }}
+              >
+                <h1 className="bm-hero-headline font-extrabold text-white leading-[1.1] tracking-[-0.02em] [text-wrap:balance] xl:[text-wrap:initial] lg:[font-size:clamp(2rem,2.6vw,2.6rem)] xl:[font-size:clamp(2.15rem,2.85vw,4.75rem)]">
+                  <span className="block xl:whitespace-nowrap">Collaborative Care,</span>
+                  <span className="block xl:whitespace-nowrap">Powered by Doctors</span>
+                  <span className="block xl:whitespace-nowrap text-[#DDD6FE]">
+                    &amp; Intelligent Triage.
+                  </span>
+                </h1>
+
+                <p className="bm-hero-desc text-[clamp(1rem,1.1vw,1.45rem)] leading-[1.55] text-white/[0.82] max-w-[38ch] mt-[1rem]">
+                  Describe your symptoms, get verified medical guidance, or consult a doctor live — all in one place.
+                </p>
+              </div>
+
+              {/* Vertical Feature List (max-w kept safely inside Col 1 clear of doctor coat) */}
+              <ul className="bm-features-list flex flex-col gap-[clamp(14px,1.35vw,28px)] max-w-[36rem]">
+                {FEATURES.map((item, idx) => {
+                  const IconComp = item.icon;
+                  return (
+                    <li
+                      key={idx}
+                      className="bm-animate-enter group flex items-center gap-[1rem] transition-transform duration-200 ease-out hover:translate-x-1"
+                      style={{ animationDelay: `${70 + idx * 30}ms` }}
+                    >
+                      <div className="bm-feature-tile w-[clamp(50px,3vw,70px)] h-[clamp(50px,3vw,70px)] rounded-[1rem] bg-white/10 backdrop-blur-md border border-white/15 flex items-center justify-center shrink-0 transition-colors duration-200 group-hover:bg-white/20 group-hover:border-white/30">
+                        <IconComp className="w-[1.45rem] h-[1.45rem] text-[#EDE9FE]" strokeWidth={1.85} />
+                      </div>
+                      <div className="min-w-0">
+                        <h2 className="text-[clamp(1.0625rem,1.08vw,1.35rem)] font-semibold text-white leading-snug">
+                          {item.title}
+                        </h2>
+                        <p className="hidden xl:block text-[clamp(0.9375rem,0.92vw,1.12rem)] text-white/78 leading-snug mt-[0.125rem] max-w-[32ch]">
+                          {item.desc}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
-            {error && (
-              <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-medium flex items-center gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping flex-shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
+            {/* Compact Doctor at bottom of Left Zone strictly for 1024-1279px */}
+            <div className="hidden lg:flex xl:hidden items-end justify-end h-[11.5rem] mt-[0.5rem] overflow-hidden pointer-events-none select-none">
+              <img
+                src={doctorImg}
+                alt="Smiling ByteMed physician wearing a white coat and stethoscope"
+                width={700}
+                height={1004}
+                loading="eager"
+                fetchPriority="high"
+                decoding="sync"
+                className="bm-animate-fade-in h-full w-auto object-contain object-bottom"
+                style={{
+                  animationDelay: '0ms',
+                  filter: 'drop-shadow(0 18px 36px rgba(20, 8, 60, 0.45))',
+                }}
+              />
+            </div>
+          </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              
-              {/* Email Input with Icon */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                  Email Address
-                </label>
-                <div className="relative rounded-xl shadow-sm">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <Mail className="h-4 w-4" />
-                  </div>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    placeholder="name@domain.com"
-                    className="block w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm rounded-xl bg-slate-900 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
-                  />
-                </div>
-              </div>
+          {/* COLUMN 2: SPACER COLUMN FOR ABSOLUTE HERO DOCTOR (>=1280px) */}
+          <div className="hidden xl:block min-w-0 pointer-events-none" aria-hidden="true" />
 
-              {/* Password Input with Show/Hide Toggle */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                    Password
-                  </label>
+          {/* COLUMN 3: CARD ZONE (justify-self end -> shares exact right edge with footer) */}
+          <div className="relative z-20 w-full md:max-w-[32.5rem] lg:w-[min(100%,clamp(26rem,26vw,44rem))] lg:max-w-none justify-self-center lg:justify-self-end flex flex-col items-center lg:items-end justify-center py-[1.25rem] md:py-[1.5rem] lg:py-0 min-w-0">
+            <div
+              className="bm-animate-enter w-full min-w-0"
+              style={{ animationDelay: '60ms' }}
+            >
+              <div
+                className={`bm-login-card bg-white rounded-[1.5rem] p-[1.25rem] sm:p-[1.5rem] md:p-[clamp(1.75rem,2.1vw,3.25rem)] border border-[rgba(139,92,246,0.16)] shadow-[0_24px_60px_-12px_rgba(76,29,149,0.25)] space-y-[1rem] ${
+                  error ? 'bm-animate-shake' : ''
+                }`}
+              >
+                {/* Heading + Subtext (rem scaled) */}
+                <div>
+                  <h2 className="text-[1.625rem] sm:text-[1.75rem] xl:text-[1.875rem] font-bold text-slate-900 leading-tight tracking-normal">
+                    Sign in to ByteMed
+                  </h2>
+                  <p className="text-[0.9375rem] xl:text-[1rem] text-gray-600 mt-[0.25rem] leading-snug">
+                    Access your health portal or physician workspace.
+                  </p>
                 </div>
-                <div className="relative rounded-xl shadow-sm">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
-                    <Lock className="h-4 w-4" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    placeholder="••••••••"
-                    className="block w-full pl-10 pr-10 py-2.5 text-xs sm:text-sm rounded-xl bg-slate-900 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 transition"
+
+                {/* Patient/Doctor Segmented Control (role="tablist", 52px+ scaled in rem) */}
+                <div
+                  role="tablist"
+                  aria-label="Account role"
+                  className="bm-login-tabs relative grid grid-cols-2 items-center h-[3.25rem] p-[0.25rem] rounded-[0.75rem] bg-[#F3F0FB] border border-purple-200/70"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-[0.25rem] bottom-[0.25rem] left-[0.25rem] w-[calc(50%-0.25rem)] rounded-[0.5rem] bg-white border border-purple-300 shadow-sm transition-transform duration-200 ease-out pointer-events-none ${
+                      role === 'DOCTOR' ? 'translate-x-full' : 'translate-x-0'
+                    }`}
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-200 transition"
-                    title={showPassword ? 'Hide password' : 'Show password'}
+                    role="tab"
+                    aria-selected={role === 'PATIENT'}
+                    onClick={() => {
+                      setRole('PATIENT');
+                      setError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight') {
+                        setRole('DOCTOR');
+                        setError('');
+                      }
+                    }}
+                    className={`relative z-10 h-full rounded-[0.5rem] text-[0.9375rem] font-semibold flex items-center justify-center gap-[0.5rem] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9] ${
+                      role === 'PATIENT'
+                        ? 'text-[#6d28d9]'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    <User className="w-[1.125rem] h-[1.125rem]" strokeWidth={1.9} />
+                    <span>Patient</span>
                   </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={role === 'DOCTOR'}
+                    onClick={() => {
+                      setRole('DOCTOR');
+                      setError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft') {
+                        setRole('PATIENT');
+                        setError('');
+                      }
+                    }}
+                    className={`relative z-10 h-full rounded-[0.5rem] text-[0.9375rem] font-semibold flex items-center justify-center gap-[0.5rem] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9] ${
+                      role === 'DOCTOR'
+                        ? 'text-[#6d28d9]'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Stethoscope className="w-[1.125rem] h-[1.125rem]" strokeWidth={1.9} />
+                    <span>Doctor</span>
+                  </button>
+                </div>
+
+                {/* Error Alert (aria-live) */}
+                {error && (
+                  <div
+                    id="login-error-msg"
+                    role="alert"
+                    aria-live="polite"
+                    className="p-[0.875rem] rounded-[0.75rem] bg-rose-50 border border-rose-300 text-rose-800 text-[0.875rem] font-medium flex items-start gap-[0.625rem]"
+                  >
+                    <AlertCircle className="w-[1.25rem] h-[1.25rem] text-rose-600 shrink-0 mt-[0.125rem]" strokeWidth={2} />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                {/* Form */}
+                <form onSubmit={handleSubmit} className="bm-login-form space-y-[0.875rem] text-left min-w-0">
+                  <div>
+                    <label
+                      htmlFor="login-email"
+                      className="block text-[0.875rem] font-semibold text-slate-700 mb-[0.375rem]"
+                    >
+                      Email Address
+                    </label>
+                    <div className="relative">
+                      <div
+                        className={`absolute inset-y-0 left-0 pl-[0.875rem] flex items-center pointer-events-none transition-colors ${
+                          error ? 'text-rose-500' : 'text-slate-500'
+                        }`}
+                      >
+                        <Mail className="w-[1.25rem] h-[1.25rem]" strokeWidth={1.75} />
+                      </div>
+                      <input
+                        id="login-email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="Enter your email"
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={error ? 'login-error-msg' : undefined}
+                        className={`bm-login-input w-full min-w-0 h-[3.375rem] pl-[2.75rem] pr-[1rem] rounded-[0.75rem] border text-[1rem] text-slate-900 placeholder:text-slate-500 transition-colors focus:outline-none ${
+                          error
+                            ? 'border-rose-500 bg-rose-50/30 hover:border-rose-600 focus:border-rose-600 focus:ring-4 focus:ring-rose-500/15'
+                            : 'border-slate-300 bg-white hover:border-purple-300 focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="login-password"
+                      className="block text-[0.875rem] font-semibold text-slate-700 mb-[0.375rem]"
+                    >
+                      Password
+                    </label>
+                    <div className="relative">
+                      <div
+                        className={`absolute inset-y-0 left-0 pl-[0.875rem] flex items-center pointer-events-none transition-colors ${
+                          error ? 'text-rose-500' : 'text-slate-500'
+                        }`}
+                      >
+                        <Lock className="w-[1.25rem] h-[1.25rem]" strokeWidth={1.75} />
+                      </div>
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        aria-invalid={Boolean(error)}
+                        aria-describedby={error ? 'login-error-msg' : undefined}
+                        className={`bm-login-input w-full min-w-0 h-[3.375rem] pl-[2.75rem] pr-[3rem] rounded-[0.75rem] border text-[1rem] text-slate-900 placeholder:text-slate-500 transition-colors focus:outline-none ${
+                          error
+                            ? 'border-rose-500 bg-rose-50/30 hover:border-rose-600 focus:border-rose-600 focus:ring-4 focus:ring-rose-500/15'
+                            : 'border-slate-300 bg-white hover:border-purple-300 focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-[0.375rem] top-1/2 -translate-y-1/2 w-[2.75rem] h-[2.75rem] rounded-[0.5rem] flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9] transition-colors cursor-pointer"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-[1.25rem] h-[1.25rem]" /> : <Eye className="w-[1.25rem] h-[1.25rem]" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Remember Me + Forgot Password (14px+, 44px+ hit targets) */}
+                  <div className="flex flex-wrap items-center justify-between gap-[0.5rem] text-[0.875rem] -my-[0.25rem]">
+                    <label
+                      htmlFor="login-remember"
+                      className="min-h-[2.75rem] inline-flex items-center gap-[0.625rem] text-slate-700 cursor-pointer select-none group"
+                    >
+                      <span className="relative inline-flex items-center justify-center w-[1.125rem] h-[1.125rem] shrink-0">
+                        <input
+                          id="login-remember"
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(e) => setRememberMe(e.target.checked)}
+                          className="peer sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="w-[1.125rem] h-[1.125rem] rounded-[0.3125rem] border border-slate-300 bg-white transition-all duration-150 group-hover:border-[#6d28d9] peer-checked:bg-[#6d28d9] peer-checked:border-[#6d28d9] peer-focus-visible:ring-4 peer-focus-visible:ring-[#7c3aed]/20"
+                        />
+                        <Check
+                          aria-hidden="true"
+                          className="w-[0.75rem] h-[0.75rem] text-white absolute pointer-events-none scale-0 opacity-0 transition-all duration-150 ease-out peer-checked:scale-100 peer-checked:opacity-100"
+                          strokeWidth={3}
+                        />
+                      </span>
+                      <span className="font-medium text-slate-700">Remember me</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => toast.info('Use Quick Test Credentials below or password123.')}
+                      className="min-h-[2.75rem] px-[0.25rem] inline-flex items-center text-[#6d28d9] hover:text-[#4c1d95] hover:underline font-semibold cursor-pointer rounded-[0.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+
+                  {/* Primary Submit Button (56px+ height scaled in rem) */}
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="bm-login-submit group w-full h-[3.5rem] rounded-[0.75rem] bg-gradient-to-r from-[#6d28d9] to-[#7c3aed] hover:from-[#5b21b6] hover:to-[#6d28d9] text-white text-[1rem] font-bold shadow-[0_8px_22px_rgba(109,40,217,0.28)] hover:-translate-y-0.5 hover:shadow-[0_14px_28px_rgba(109,40,217,0.36)] active:scale-[0.98] active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#6d28d9] transition-all duration-200 flex items-center justify-center gap-[0.5rem] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:translate-y-0"
+                  >
+                    {loading ? (
+                      <div
+                        className="w-[1.25rem] h-[1.25rem] border-2 border-white/30 border-t-white rounded-full animate-spin"
+                        aria-label="Signing in"
+                      />
+                    ) : (
+                      <>
+                        <span>Sign In to ByteMed</span>
+                        <ArrowRight className="w-[1.25rem] h-[1.25rem] transition-transform duration-200 group-hover:translate-x-1" />
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {/* Centered Single Account Link Below Button (15px) */}
+                <div className="flex flex-wrap items-center justify-center text-[0.9375rem] text-slate-600 -my-[0.25rem]">
+                  <span>New to ByteMed?</span>
+                  <Link
+                    to="/register"
+                    className="ml-[0.25rem] min-h-[2.75rem] px-[0.375rem] inline-flex items-center font-semibold text-[#6d28d9] hover:text-[#4c1d95] hover:underline rounded-[0.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
+                  >
+                    Create account
+                  </Link>
+                </div>
+
+                {/* Compact Soft-Lavender Trust Note Row */}
+                <div className="bm-trust-row bg-[#F4F0FF] rounded-[1rem] px-[1rem] py-[0.75rem] flex items-center gap-[0.75rem] border border-purple-200/70 text-left">
+                  <div className="w-[2.25rem] h-[2.25rem] rounded-[0.75rem] bg-purple-600/10 flex items-center justify-center shrink-0 text-[#6d28d9]">
+                    <ShieldCheck className="w-[1.25rem] h-[1.25rem]" strokeWidth={1.85} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[0.875rem] font-bold text-slate-900 leading-tight">
+                      Trusted • Secure • Privacy First
+                    </p>
+                    <p className="text-[0.875rem] text-slate-700 mt-[0.125rem] leading-snug">
+                      Your health information is always protected.
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <Button
-                type="submit"
-                isLoading={loading}
-                className="w-full mt-2"
-                icon={ArrowRight}
-              >
-                Sign In to Account
-              </Button>
-            </form>
-
-            {/* Polished One-Click Demo Role Cards */}
-            <div className="pt-4 border-t border-slate-800 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  Test Sandbox Demo Accounts
-                </span>
-                <span className="text-[10px] text-cyan-400">Click to fill</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {DEMO_USERS.map((usr) => {
-                  const Icon = usr.icon;
-                  return (
-                    <button
-                      key={usr.email}
-                      type="button"
-                      onClick={() => handleDemoFill(usr.email, 'password123')}
-                      className={`p-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 ${usr.borderColor} text-left transition-all duration-200 group flex flex-col justify-between`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <Icon className={`w-4 h-4 ${usr.color}`} />
-                          <span className="text-[9px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                            {usr.badge}
-                          </span>
-                        </div>
-                        <div className="text-xs font-bold text-white mt-1.5 group-hover:text-cyan-300 transition-colors">
-                          {usr.label}
-                        </div>
-                      </div>
-                      <div className="text-[10px] text-slate-500 mt-1 line-clamp-1">
-                        {usr.desc}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Subtle Collapsible Pill Below Card (~12-16px margin-top, clear of footer, dev only) */}
+              {import.meta.env.DEV && (
+                <details className="bm-dev-quick mt-[0.875rem] mb-[0.25rem] w-fit mx-auto group rounded-full border border-purple-200/80 bg-white/95 backdrop-blur-xs px-[1rem] shadow-xs text-center">
+                  <summary className="list-none min-h-[2.75rem] inline-flex items-center justify-center gap-[0.375rem] text-[0.875rem] font-semibold text-slate-700 hover:text-[#6d28d9] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9] rounded-full">
+                    <span>Dev quick login</span>
+                    <ChevronDown className="w-[1rem] h-[1rem] transition-transform duration-200 group-open:rotate-180" />
+                  </summary>
+                  <div className="pb-[0.75rem] pt-[0.25rem] flex flex-wrap items-center justify-center gap-[0.5rem] max-w-[26rem]">
+                    {DEMO_ACCOUNTS.map((acc, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleDemoFill(acc)}
+                        className="min-h-[2.75rem] px-[0.875rem] rounded-full bg-white hover:bg-purple-50 border border-purple-300 text-[#6d28d9] text-[0.875rem] font-semibold transition-colors cursor-pointer shadow-2xs inline-flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
+                      >
+                        {acc.label}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
-
-            {/* Footer Navigation */}
-            <div className="pt-4 border-t border-slate-800/80 text-center">
-              <p className="text-xs text-slate-400">
-                New to ByteMed?{' '}
-                <Link to="/register" className="font-semibold text-cyan-400 hover:text-cyan-300 transition underline underline-offset-2">
-                  Create an account
-                </Link>
-              </p>
-            </div>
-
           </div>
-        </div>
+        </main>
 
+        {/* -----------------------------------------------------------------------
+            ROW 3: DEDICATED FOOTER ROW (Left aligns with Col 1, Right aligns with Card)
+           ----------------------------------------------------------------------- */}
+        <footer className="bm-login-footer relative z-30 min-h-[2.75rem] py-[0.625rem] grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.75fr)_minmax(0,1.2fr)] gap-x-[clamp(24px,2.5vw,64px)] items-center gap-y-[0.375rem] min-w-0">
+          <div className="justify-self-center lg:justify-self-start flex items-center gap-[0.625rem] text-[0.875rem] xl:text-[0.9375rem] text-slate-700 lg:text-white/95">
+            <ShieldCheck className="w-[1.125rem] h-[1.125rem] text-[#6d28d9] lg:text-emerald-300 shrink-0" strokeWidth={2} />
+            <span className="font-medium">A trusted and secure healthcare community.</span>
+          </div>
+
+          <div className="hidden xl:block" aria-hidden="true" />
+
+          <div className="justify-self-center lg:justify-self-end text-center lg:text-right xl:whitespace-nowrap text-[0.875rem] xl:text-[0.9375rem] font-medium text-slate-600">
+            © {new Date().getFullYear()} ByteMed Healthcare. Community-first clinical network.
+          </div>
+        </footer>
       </div>
-
     </div>
   );
 };

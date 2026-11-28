@@ -1,0 +1,62 @@
+{
+  "checkpoint": "CBM_SC_MC_type2.pth",
+  "samplesEvaluated": 1051,
+  "hasSubClassHead": false,
+  "temperature": 1.0,
+  "overallAccuracy": 0.6927,
+  "macroF1": 0.4481,
+  "weightedF1": 0.6853,
+  "macroAUROC": 0.755,
+  "subClassAccuracy": null,
+  "subClassWeightedF1": null,
+  "perClassRecall": {
+    "Infectious Disorders": 0.7947,
+    "Inflammatory Disorders": 0.6319,
+    "Keratanisation Disorders": 0.0,
+    "Neoplasms and tumors": 0.25,
+    "No Definite Diagnosis": 0.1667,
+    "Other skin disorders": 0.1786,
+    "Pigmentary Disorders": 0.7256,
+    "Skin Appendages Disorders": 0.7228
+  },
+  "fitzpatrickFairness": {
+    "FST 3": {
+      "count": 273,
+      "accuracy": 0.6557
+    },
+    "FST 4": {
+      "count": 483,
+      "accuracy": 0.7143
+    },
+    "FST 5": {
+      "count": 270,
+      "accuracy": 0.7037
+    },
+    "FST 6": {
+      "count": 25,
+      "accuracy": 0.56
+    }
+  },
+  "monkSkinToneFairness": {
+    "MST 4": {
+      "count": 30,
+      "accuracy": 0.4667
+    },
+    "MST 5": {
+      "count": 248,
+      "accuracy": 0.6774
+    },
+    "MST 6": {
+      "count": 374,
+      "accuracy": 0.6952
+    },
+    "MST 7": {
+      "count": 314,
+      "accuracy": 0.7325
+    },
+    "MST 8": {
+      "count": 84,
+      "accuracy": 0.6667
+    }
+  }
+}

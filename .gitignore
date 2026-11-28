@@ -2,6 +2,40 @@
 node_modules/
 **/node_modules/
 
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+.pytest_cache/
+
+# Large Datasets and Archives
+archive*/
+DataSet3*/
+dataverse_files/
+ddidiversedermatologyimages/
+ml_service/external_datasets/
+!ml_service/external_datasets/README.md
+ByteMed_Colab/dataverse_files/
+*.zip
+*.tar
+*.gz
+*.rar
+*.7z
+
+# Model weights and checkpoints
+*.pth
+*.pt
+*.bin
+*.h5
+*.onnx
+*.safetensors
+checkpoints/
+
 # Environment variables
 .env
 .env.*

@@ -4,11 +4,15 @@ import { useToast } from '../context/ToastContext';
 import api from '../api';
 import Navbar from '../components/Navbar';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Trophy, Award, Star, ShieldCheck, Video, Search, Filter, 
-  Sparkles, Activity, Clock, ArrowRight 
+import {
+  Trophy,
+  Star,
+  ShieldCheck,
+  Video,
+  Search,
+  Sparkles,
 } from 'lucide-react';
-import { RankBadge, parseRankLevel, Button, Card } from '../components/ui';
+import { RankBadge, parseRankLevel, Button } from '../components/ui';
 
 const Leaderboard = () => {
   const { user } = useContext(AuthContext);
@@ -21,10 +25,11 @@ const Leaderboard = () => {
   const [rankFilter, setRankFilter] = useState('ALL'); // 'ALL' | 'PLUS_8' | 'SENIOR'
   const [bookingDocId, setBookingDocId] = useState(null);
 
+  const isPatientView = user?.role === 'PATIENT';
+
   const fetchDoctors = async () => {
     try {
       const { data } = await api.get('/doctors');
-      // Sort by rating average or rank
       const sorted = [...data].sort((a, b) => {
         const rankA = parseRankLevel(a.plusRank);
         const rankB = parseRankLevel(b.plusRank);
@@ -36,7 +41,7 @@ const Leaderboard = () => {
       setDoctors(sorted);
     } catch (err) {
       console.error(err);
-      toast.error('Could not load leaderboard data');
+      toast.error('Could not load specialists directory');
     } finally {
       setLoading(false);
     }
@@ -49,8 +54,10 @@ const Leaderboard = () => {
   const handleBookDoctor = async (doctorId) => {
     setBookingDocId(doctorId);
     try {
-      const { data } = await api.post(`/doctors/${doctorId}/book`);
-      toast.success('Doctor claimed! Connecting to secure telehealth room...');
+      const { data } = await api.post(`/doctors/${doctorId}/book`, {
+        patientId: user?.id,
+      });
+      toast.success('Doctor reserved! Connecting to encrypted telehealth room...');
       navigate(data.roomUrl);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Doctor is no longer available.');
@@ -60,9 +67,12 @@ const Leaderboard = () => {
     }
   };
 
-  const filteredDoctors = doctors.filter(doc => {
+  const filteredDoctors = doctors.filter((doc) => {
     const term = searchQuery.toLowerCase();
-    const matchesSearch = doc.name?.toLowerCase().includes(term) || doc.credentials?.toLowerCase().includes(term);
+    const matchesSearch =
+      doc.name?.toLowerCase().includes(term) ||
+      doc.specialty?.toLowerCase().includes(term) ||
+      doc.credentials?.toLowerCase().includes(term);
     if (!matchesSearch) return false;
 
     const rankLvl = parseRankLevel(doc.plusRank);
@@ -73,84 +83,100 @@ const Leaderboard = () => {
   });
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col">
+    <div className="min-h-[100dvh] flex flex-col font-sans bg-[#F6F4FE] text-slate-800 selection:bg-purple-100 selection:text-[#5B2BE0]">
       <Navbar />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        
-        {/* Leaderboard Header Banner */}
-        <div className="glass-panel-elevated rounded-2xl p-6 sm:p-8 border border-slate-800 relative overflow-hidden">
-          <div className="absolute -top-12 -right-12 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Header Banner — Unified ByteMed Royal Purple Hero */}
+        <div className="rounded-2xl p-6 sm:p-8 border relative overflow-hidden bg-gradient-to-br from-[#180C42] via-[#2D176E] to-[#5B2BE0] text-white border-purple-400/20 shadow-[0_16px_40px_rgba(30,16,80,0.14)]">
+          <div className="absolute -top-12 -right-12 w-80 h-80 rounded-full blur-3xl pointer-events-none bg-purple-400/20" />
+          <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
             <div>
-              <div className="inline-flex items-center space-x-2 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 mb-2.5">
-                <Trophy className="w-3.5 h-3.5" />
-                <span>ByteMed Contribution Leaderboard</span>
+              <div className="inline-flex items-center space-x-2 text-xs font-semibold px-3 py-1 rounded-full border mb-2.5 bg-white/10 text-purple-100 border-white/20 backdrop-blur-md">
+                <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                <span>
+                  {isPatientView
+                    ? 'Verified ByteMed Specialists'
+                    : 'ByteMed Contribution Leaderboard'}
+                </span>
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-                Physician Peer Contribution Ranks
+                {isPatientView
+                  ? 'Top Rated Clinical Specialists'
+                  : 'Physician Peer Contribution Ranks'}
               </h1>
-              <p className="text-sm text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                Byte = 8 bits → 8 ranks (Plus 1 to Plus 8). Physicians earn reputation points from verified advice, version updates, and patient helpfulness ratings.
+              <p className="text-sm mt-1 max-w-2xl leading-relaxed text-purple-100/90">
+                {isPatientView
+                  ? 'Browse verified ByteMed doctors ranked across Plus 1 to Plus 8 based on peer reviews, response clarity, and patient helpfulness ratings.'
+                  : 'Byte = 8 bits → 8 ranks (Plus 1 to Plus 8). Physicians earn reputation points from verified advice, version updates, follow-up replies, peer endorsements, and patient helpfulness ratings.'}
               </p>
             </div>
 
             {/* Quick Metrics */}
             <div className="flex items-center gap-3">
-              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-center min-w-[110px]">
-                <div className="text-xl font-extrabold text-amber-400">{doctors.length}</div>
-                <div className="text-[11px] font-medium text-slate-400">Verified Doctors</div>
-              </div>
-              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-center min-w-[110px]">
-                <div className="text-xl font-extrabold text-cyan-400">
-                  {doctors.filter(d => parseRankLevel(d.plusRank) === 8).length}
+              <div className="p-3.5 rounded-xl border text-center min-w-[115px] bg-white/10 border-white/15 backdrop-blur-md">
+                <div className="text-xl font-extrabold tabular-nums text-white">
+                  {doctors.length}
                 </div>
-                <div className="text-[11px] font-medium text-slate-400">Master Ranks (8)</div>
+                <div className="text-xs font-medium text-purple-200">
+                  Verified Doctors
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl border text-center min-w-[115px] bg-white/10 border-white/15 backdrop-blur-md">
+                <div className="text-xl font-extrabold tabular-nums text-emerald-300">
+                  {doctors.filter((d) => parseRankLevel(d.plusRank) === 8).length}
+                </div>
+                <div className="text-xs font-medium text-purple-200">
+                  Master Ranks (8)
+                </div>
               </div>
             </div>
           </div>
         </div>
 
         {/* Filter & Search Bar */}
-        <div className="glass-panel rounded-2xl p-4 border border-slate-800 flex flex-col sm:flex-row gap-3 items-center justify-between">
+        <div className="rounded-2xl p-4 border flex flex-col sm:flex-row gap-3 items-center justify-between bg-white border-purple-200/70 shadow-xs">
           <div className="relative w-full sm:w-80">
-            <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-500" />
+            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by physician name or specialty..."
+              placeholder="Search by doctor name or specialty..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl bg-slate-900 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+              className="w-full min-h-[42px] pl-9 pr-3.5 py-2 text-xs sm:text-sm rounded-xl border focus:outline-none focus:ring-2 bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-500 focus:ring-[#5B2BE0]"
             />
           </div>
 
-          <div className="flex items-center space-x-1.5 self-end sm:self-center text-xs">
+          <div className="flex items-center space-x-1.5 self-end sm:self-center text-xs flex-wrap gap-y-1">
             <button
+              type="button"
               onClick={() => setRankFilter('ALL')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl font-semibold transition cursor-pointer ${
                 rankFilter === 'ALL'
-                  ? 'bg-slate-800 text-white font-bold'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#5B2BE0] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-purple-50 hover:text-[#5B2BE0]'
               }`}
             >
               All Tiers
             </button>
             <button
+              type="button"
               onClick={() => setRankFilter('SENIOR')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl font-semibold transition cursor-pointer ${
                 rankFilter === 'SENIOR'
-                  ? 'bg-indigo-600 text-white font-bold'
-                  : 'text-slate-400 hover:text-white'
+                  ? 'bg-[#5B2BE0] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-purple-50 hover:text-[#5B2BE0]'
               }`}
             >
               Plus 5+ Senior
             </button>
             <button
+              type="button"
               onClick={() => setRankFilter('PLUS_8')}
-              className={`px-3 py-1.5 rounded-lg font-medium transition flex items-center space-x-1 ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1 cursor-pointer ${
                 rankFilter === 'PLUS_8'
-                  ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40'
-                  : 'text-amber-400/70 hover:text-amber-300'
+                  ? 'bg-amber-50 text-amber-800 border border-amber-300'
+                  : 'text-amber-700 hover:bg-amber-50'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -159,79 +185,208 @@ const Leaderboard = () => {
           </div>
         </div>
 
+        {/* Top 3 Physician Podium Cards */}
+        {!loading && filteredDoctors.length >= 3 && rankFilter === 'ALL' && !searchQuery.trim() && (
+          <div className="grid md:grid-cols-3 gap-4 pt-2 items-end">
+            {/* 2nd Place */}
+            <div className="order-2 md:order-1 rounded-2xl p-5 border relative overflow-hidden text-center space-y-3 transition bg-white border-purple-200/80 shadow-xs hover:border-purple-300">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-full border text-sm font-bold mx-auto bg-slate-100 text-slate-700 border-slate-300">
+                #2
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900">
+                  Dr. {filteredDoctors[1].name}
+                </h3>
+                <p className="text-xs truncate mt-0.5 text-slate-600">
+                  {filteredDoctors[1].specialty || 'General'} •{' '}
+                  {filteredDoctors[1].credentials || 'Medical Specialist'}
+                </p>
+              </div>
+              <div className="flex justify-center">
+                <RankBadge
+                  rank={filteredDoctors[1].plusRank || 'Plus 5 (+++++)'}
+                  size="sm"
+                  showTitle={true}
+                  patientFriendly={isPatientView}
+                />
+              </div>
+              <div className="flex items-center justify-center space-x-1 text-xs font-mono text-amber-700 font-semibold">
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                <span>
+                  {filteredDoctors[1].ratingCount
+                    ? (filteredDoctors[1].ratingSum / filteredDoctors[1].ratingCount).toFixed(1)
+                    : '5.0'}
+                </span>
+                <span className="text-slate-500">
+                  ({filteredDoctors[1].ratingCount || 1} reviews)
+                </span>
+              </div>
+            </div>
+
+            {/* 1st Place */}
+            <div className="order-1 md:order-2 rounded-2xl p-6 border-2 relative overflow-hidden text-center space-y-3.5 shadow-xl transform md:-translate-y-2 bg-white border-[#5B2BE0]/40 shadow-purple-900/10">
+              <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-[#5B2BE0] via-purple-500 to-amber-400" />
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-full border-2 text-base font-extrabold mx-auto shadow-sm bg-amber-50 text-amber-700 border-amber-300">
+                #1
+              </div>
+              <div>
+                <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-xs font-bold uppercase tracking-wider mb-1 bg-purple-50 text-[#5B2BE0] border-purple-200">
+                  Top Peer Contributor
+                </div>
+                <h3 className="font-extrabold text-lg text-slate-900">
+                  Dr. {filteredDoctors[0].name}
+                </h3>
+                <p className="text-xs truncate mt-0.5 text-slate-600">
+                  {filteredDoctors[0].specialty || 'General'} •{' '}
+                  {filteredDoctors[0].credentials || 'Chief Physician'}
+                </p>
+              </div>
+              <div className="flex justify-center">
+                <RankBadge
+                  rank={filteredDoctors[0].plusRank || 'Plus 8 (++++++++)'}
+                  size="sm"
+                  showTitle={true}
+                  patientFriendly={isPatientView}
+                />
+              </div>
+              <div className="flex items-center justify-center space-x-1.5 text-xs font-mono font-bold text-amber-700">
+                <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                <span>
+                  {filteredDoctors[0].ratingCount
+                    ? (filteredDoctors[0].ratingSum / filteredDoctors[0].ratingCount).toFixed(1)
+                    : '5.0'}{' '}
+                  Rating
+                </span>
+                <span className="text-slate-500 font-normal">
+                  ({filteredDoctors[0].ratingCount || 10} verified)
+                </span>
+              </div>
+              {filteredDoctors[0].availability === 'AVAILABLE' && isPatientView && (
+                <button
+                  type="button"
+                  disabled={bookingDocId === filteredDoctors[0]._id}
+                  onClick={() => handleBookDoctor(filteredDoctors[0]._id)}
+                  className="w-full min-h-[44px] mt-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#5B2BE0] to-[#6D28D9] hover:from-[#4C1D95] hover:to-[#5B2BE0] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
+                >
+                  <Video className="w-4 h-4" />
+                  <span>Consult Live Now</span>
+                </button>
+              )}
+            </div>
+
+            {/* 3rd Place */}
+            <div className="order-3 rounded-2xl p-5 border relative overflow-hidden text-center space-y-3 transition bg-white border-purple-200/80 shadow-xs hover:border-purple-300">
+              <div className="inline-flex items-center justify-center w-10 h-10 rounded-full border text-sm font-bold mx-auto bg-amber-50 text-amber-800 border-amber-200">
+                #3
+              </div>
+              <div>
+                <h3 className="font-extrabold text-base text-slate-900">
+                  Dr. {filteredDoctors[2].name}
+                </h3>
+                <p className="text-xs truncate mt-0.5 text-slate-600">
+                  {filteredDoctors[2].specialty || 'General'} •{' '}
+                  {filteredDoctors[2].credentials || 'Practitioner'}
+                </p>
+              </div>
+              <div className="flex justify-center">
+                <RankBadge
+                  rank={filteredDoctors[2].plusRank || 'Plus 4 (++++)'}
+                  size="sm"
+                  showTitle={true}
+                  patientFriendly={isPatientView}
+                />
+              </div>
+              <div className="flex items-center justify-center space-x-1 text-xs font-mono text-amber-700 font-semibold">
+                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                <span>
+                  {filteredDoctors[2].ratingCount
+                    ? (filteredDoctors[2].ratingSum / filteredDoctors[2].ratingCount).toFixed(1)
+                    : '4.8'}
+                </span>
+                <span className="text-slate-500">
+                  ({filteredDoctors[2].ratingCount || 1} reviews)
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Leaderboard Table / Cards */}
         {loading ? (
-          <div className="glass-panel rounded-2xl p-12 text-center border border-slate-800 text-slate-400 text-sm animate-pulse">
-            Loading ByteMed physician rankings...
+          <div className="rounded-2xl p-12 text-center border text-sm animate-pulse bg-white border-purple-200/70 text-slate-600">
+            Loading ByteMed physician directory...
           </div>
         ) : filteredDoctors.length === 0 ? (
-          <div className="glass-panel rounded-2xl p-12 text-center border border-slate-800 text-slate-400 text-sm">
+          <div className="rounded-2xl p-12 text-center border text-sm bg-white border-purple-200/70 text-slate-600">
             No doctors found matching your filter criteria.
           </div>
         ) : (
           <div className="space-y-3">
             {filteredDoctors.map((doc, index) => {
-              const rankLevel = parseRankLevel(doc.plusRank);
-              const avgRating = doc.ratingCount ? (doc.ratingSum / doc.ratingCount).toFixed(1) : '5.0';
+              const avgRating = doc.ratingCount
+                ? (doc.ratingSum / doc.ratingCount).toFixed(1)
+                : '5.0';
 
               return (
                 <div
                   key={doc._id}
-                  className="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-700 transition"
+                  className="rounded-2xl p-4 sm:p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition bg-white border-purple-200/70 hover:border-purple-300 shadow-xs"
                 >
-                  {/* Left: Position Rank & Avatar */}
+                  {/* Left: Position Rank & Info */}
                   <div className="flex items-center space-x-4">
-                    {/* Rank Number Badge */}
-                    <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-mono font-bold text-xs flex-shrink-0 ${
-                      index === 0
-                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                        : index === 1
-                        ? 'bg-slate-300/20 text-slate-200 border border-slate-400/40'
-                        : index === 2
-                        ? 'bg-amber-700/20 text-amber-500 border border-amber-700/40'
-                        : 'bg-slate-900 text-slate-500 border border-slate-800'
-                    }`}>
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono font-bold text-xs flex-shrink-0 border ${
+                        index === 0
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : index === 1
+                            ? 'bg-slate-100 text-slate-700 border-slate-300'
+                            : index === 2
+                              ? 'bg-orange-50 text-orange-800 border-orange-200'
+                              : 'bg-[#F8F9FE] text-slate-600 border-slate-200'
+                      }`}
+                    >
                       #{index + 1}
                     </div>
 
                     <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-bold text-white text-sm sm:text-base">
+                      <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                        <span className="font-bold text-sm sm:text-base text-slate-900">
                           Dr. {doc.name}
                         </span>
-                        <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
                         {doc.availability === 'AVAILABLE' && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1 font-semibold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                            Live Now
+                          <span className="text-xs px-2.5 py-0.5 rounded-full border flex items-center gap-1.5 font-semibold bg-emerald-50 text-emerald-700 border-emerald-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                            <span>Live Now</span>
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-400 mt-0.5">
+                      <div className="text-xs mt-0.5 text-slate-600">
+                        {doc.specialty || 'General'} •{' '}
                         {doc.credentials || 'Licensed Medical Practitioner'}
                       </div>
                     </div>
                   </div>
 
                   {/* Right: Plus Rank & Rating & Live Action */}
-                  <div className="flex items-center space-x-4 self-end sm:self-center">
-                    {/* Plus Rank Badge */}
-                    <RankBadge rank={doc.plusRank || 'Plus 1 (+)'} size="sm" showTitle={true} />
+                  <div className="flex items-center space-x-4 self-end sm:self-center flex-wrap gap-y-2">
+                    <RankBadge
+                      rank={doc.plusRank || 'Plus 1 (+)'}
+                      size="sm"
+                      showTitle={true}
+                      patientFriendly={isPatientView}
+                    />
 
-                    {/* Patient Rating */}
-                    <div className="flex items-center space-x-1.5 text-xs text-amber-400 font-mono">
-                      <Star className="w-3.5 h-3.5 fill-amber-400" />
+                    <div className="flex items-center space-x-1.5 text-xs font-mono text-amber-700 font-semibold">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                       <span>{avgRating}</span>
-                      <span className="text-slate-500 text-[11px]">
-                        ({doc.ratingCount || 1})
-                      </span>
+                      <span className="text-slate-500">({doc.ratingCount || 1})</span>
                     </div>
 
-                    {/* Book Consultation Button if Available */}
-                    {doc.availability === 'AVAILABLE' && user?.role === 'PATIENT' && (
+                    {doc.availability === 'AVAILABLE' && isPatientView && (
                       <Button
                         size="sm"
-                        variant="emerald"
+                        variant="brand"
                         disabled={bookingDocId === doc._id}
                         isLoading={bookingDocId === doc._id}
                         onClick={() => handleBookDoctor(doc._id)}
@@ -246,11 +401,9 @@ const Leaderboard = () => {
             })}
           </div>
         )}
-
       </main>
     </div>
   );
 };
 
 export default Leaderboard;
-

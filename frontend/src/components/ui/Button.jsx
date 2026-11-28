@@ -10,9 +10,11 @@ const Button = ({
   className = '',
   ...props
 }) => {
-  const baseStyles = 'inline-flex items-center justify-center font-semibold rounded-xl transition-all duration-200 select-none disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98]';
+  const baseStyles = 'inline-flex items-center justify-center font-semibold rounded-xl transition-all duration-200 select-none cursor-pointer disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98]';
 
   const variants = {
+    brand: 'bg-gradient-to-r from-[#5B2BE0] to-[#6D28D9] hover:from-[#4C1D95] hover:to-[#5B2BE0] text-white shadow-md shadow-purple-600/20 border border-transparent',
+    lightSecondary: 'bg-white hover:bg-purple-50 text-slate-700 hover:text-[#5B2BE0] border border-purple-200/80 shadow-xs',
     primary: 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/25 hover:shadow-cyan-500/40 border border-transparent',
     secondary: 'bg-slate-800/90 hover:bg-slate-700 text-slate-100 border border-slate-700/80 shadow-sm',
     danger: 'bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/25 border border-transparent',
