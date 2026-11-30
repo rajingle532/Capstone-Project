@@ -96,7 +96,7 @@ const Login = () => {
 
     setLoading(true);
     try {
-      const user = await login(email.trim(), password.trim());
+      const user = await login(email.trim(), password.trim(), role);
       toast.success(`Welcome back, ${user.role === 'DOCTOR' ? 'Dr. ' : ''}${user.name}!`);
 
       if (user.role === 'ADMIN' || user.role === 'MODERATOR') {

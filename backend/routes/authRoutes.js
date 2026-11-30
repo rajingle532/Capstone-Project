@@ -58,7 +58,7 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role } = req.body;
     if (!email || !password) {
       return res.status(400).json({ message: 'Please provide both email and password.' });
     }
@@ -89,6 +89,19 @@ router.post('/login', async (req, res) => {
     if (!isMatch) {
       return res.status(400).json({ 
         message: 'Invalid credentials. For demo accounts, the password is: password123' 
+      });
+    }
+
+    const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
+    if (
+      (requestedRole === 'PATIENT' || requestedRole === 'DOCTOR') &&
+      user.role !== 'ADMIN' &&
+      user.role !== 'MODERATOR' &&
+      user.role !== requestedRole
+    ) {
+      const expectedTab = user.role === 'DOCTOR' ? 'Doctor' : 'Patient';
+      return res.status(403).json({
+        message: `This account is registered as a ${expectedTab}. Please switch to the ${expectedTab} tab to sign in.`
       });
     }
     
