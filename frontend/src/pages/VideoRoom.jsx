@@ -257,6 +257,22 @@ const VideoRoom = () => {
           setFeedbackOpen(true);
         }
       });
+
+      socket.on('call:declined', (payload) => {
+        if (userRole === 'PATIENT') {
+          if (localStreamRef.current) {
+            localStreamRef.current.getTracks().forEach((t) => t.stop());
+            localStreamRef.current = null;
+          }
+          if (peerRef.current) {
+            peerRef.current.close();
+            peerRef.current = null;
+          }
+          socket.disconnect();
+          toast.error(payload?.message || 'The doctor declined the consultation.');
+          navigate('/patient', { replace: true });
+        }
+      });
     };
 
     initMediaAndSocket();

@@ -106,6 +106,7 @@ const DoctorQueryCard = ({
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [editingResponseId, setEditingResponseId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
 
   const [showHistory, setShowHistory] = useState(false);
   const [showAiEval, setShowAiEval] = useState(false);
@@ -248,12 +249,12 @@ const DoctorQueryCard = ({
 
   return (
     <article
-      className={`rounded-2xl p-5 sm:p-6 border transition-all duration-200 flex flex-col justify-between space-y-4 bg-white shadow-xs ${
+      className={`break-inside-avoid mb-6 lg:mb-7 rounded-2xl p-5 sm:p-6 border transition-all duration-200 flex flex-col space-y-4 bg-white shadow-sm hover:shadow-md ${
         isEmergency
           ? 'border-rose-300 ring-1 ring-rose-100 shadow-rose-900/5'
           : pendingFollowUpsCount > 0
           ? 'border-amber-300/90 hover:border-amber-400'
-          : 'border-purple-200/75 hover:border-purple-300'
+          : 'border-slate-200/90 hover:border-purple-300'
       }`}
     >
       {/* 1. Header: Category, Urgency, Status, Patient Attribution */}
@@ -337,12 +338,45 @@ const DoctorQueryCard = ({
         </div>
 
         {/* Symptom Description */}
-        <div className="p-3.5 rounded-xl bg-[#F8F9FE] border border-slate-200/80 text-xs sm:text-sm text-slate-700 leading-relaxed">
-          <div className="flex items-start space-x-2">
-            <Quote className="w-4 h-4 text-[#5B2BE0] shrink-0 mt-0.5 opacity-60" />
-            <p className="whitespace-pre-line">{query.description}</p>
-          </div>
-        </div>
+        {(() => {
+          const norm = (s) => String(s || '').trim().replace(/[.!?]+$/, '').toLowerCase();
+          const isDup = norm(query.title) === norm(query.description);
+          const hasTranslation = Boolean(query.wasTranslated && query.originalDescription);
+          const headerRegex = /^\[(Duration:[^\]]+|Severity:[^\]]+|Patient:[^\]]+)\]/i;
+          const headerMatch =
+            (query.description || '').match(headerRegex) ||
+            (query.originalDescription || '').match(headerRegex);
+          const contextHeader = headerMatch ? headerMatch[1] : null;
+          if (isDup && !hasTranslation && !contextHeader) return null;
+          return (
+            <div className="p-3.5 rounded-xl bg-[#F8F9FE] border border-slate-200/80 text-xs sm:text-sm text-slate-700 leading-relaxed space-y-2">
+              {hasTranslation && (
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/70">
+                  <span className="text-[11px] font-semibold text-[#5B2BE0]">
+                    Translated from {query.originalLanguage || 'patient language'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOriginal((prev) => !prev)}
+                    className="text-[11px] font-semibold text-slate-600 hover:text-[#5B2BE0] underline cursor-pointer"
+                  >
+                    {showOriginal ? 'Hide Original' : 'Show Original'}
+                  </button>
+                </div>
+              )}
+              {(showOriginal || !isDup) ? (
+                <div className="flex items-start space-x-2">
+                  <Quote className="w-4 h-4 text-[#5B2BE0] shrink-0 mt-0.5 opacity-60" />
+                  <p className="whitespace-pre-line">
+                    {showOriginal && query.originalDescription ? query.originalDescription : query.description}
+                  </p>
+                </div>
+              ) : contextHeader ? (
+                <p className="text-xs text-slate-600 font-medium">{contextHeader}</p>
+              ) : null}
+            </div>
+          );
+        })()}
 
         {/* AI Triage Routing Signal Strip */}
         {query.aiCategorization && (

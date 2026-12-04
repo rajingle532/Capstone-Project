@@ -45,14 +45,14 @@ const RankBadge = ({
   };
 
   const badgeThemeClasses = {
-    1: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-    2: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800',
-    3: 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300 dark:border-cyan-800',
-    4: 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800',
-    5: 'bg-purple-50 text-purple-800 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800',
-    6: 'bg-violet-100 text-violet-900 border-violet-300 dark:bg-violet-950/50 dark:text-violet-200 dark:border-violet-700',
-    7: 'bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800',
-    8: 'bg-gradient-to-r from-amber-100 via-yellow-100 to-amber-50 text-amber-900 border-amber-300 shadow-xs dark:from-amber-950/60 dark:to-yellow-950/40 dark:text-amber-200 dark:border-amber-700',
+    1: 'bg-slate-100 text-slate-800 border-slate-300',
+    2: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    3: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+    4: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    5: 'bg-purple-50 text-purple-800 border-purple-200',
+    6: 'bg-violet-100 text-violet-900 border-violet-300',
+    7: 'bg-amber-50 text-amber-900 border-amber-300',
+    8: 'bg-gradient-to-r from-amber-100 via-yellow-100 to-amber-50 text-amber-900 border-amber-300 shadow-xs',
   };
 
   const displayText = patientFriendly 
@@ -66,7 +66,7 @@ const RankBadge = ({
       className={`inline-flex items-center font-medium rounded-xl border transition-all duration-200 select-none ${badgeThemeClasses[level] || badgeThemeClasses[1]} ${sizeClasses[size] || sizeClasses.sm} ${className}`}
     >
       {level === 8 ? (
-        <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+        <Sparkles className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
       ) : (
         <Award className="w-4 h-4 opacity-90 shrink-0" aria-hidden="true" />
       )}

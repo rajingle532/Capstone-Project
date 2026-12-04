@@ -3,8 +3,6 @@ import {
   PatientInformation,
 } from '../types/assessment';
 import {
-  DEMO_ABNORMALITIES_STANDARD,
-  DEMO_CONDITIONS_STANDARD,
   INITIAL_ASSESSMENT_HISTORY,
 } from '../data/mockSkinData';
 import api from '../../api';
@@ -64,154 +62,83 @@ const delayWithAbort = (ms: number, signal?: AbortSignal) =>
   });
 
 /**
- * Runs clearly-labelled DEMO AI analysis with 4 realistic UI stages.
- * Never pretends to be a validated clinical diagnostic model.
+ * Runs real FastAPI PyTorch Swin-CBM skin assessment.
+ * Throws an explicit error if the ML inference service is offline or fails.
  */
 export async function runDemoSkinAssessment({
   imageFile,
   imageDataUrl,
   patientInfo,
-  demoMode = 'standard',
   signal,
   onStageChange,
 }: DermInferenceInput): Promise<AssessmentResult> {
   onStageChange?.(0);
-  await delayWithAbort(350, signal);
+  await delayWithAbort(200, signal);
 
   onStageChange?.(1);
-  // Attempt real PyTorch Swin-CBM FastAPI inference unless user explicitly forces demo inconclusive check
-  if (demoMode !== 'inconclusive') {
-    try {
-      const formData = new FormData();
-      formData.append('file', imageFile);
-      formData.append('patientInfo', JSON.stringify(patientInfo));
-
-      onStageChange?.(2);
-      const res = await fetch(`${ML_API_URL}/v1/derm/assess`, {
-        method: 'POST',
-        body: formData,
-        signal,
-      });
-
-      if (res.ok) {
-        const mlData = await res.json();
-        onStageChange?.(3);
-        await delayWithAbort(250, signal);
-
-        const realResult: AssessmentResult = {
-          id: `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`,
-          createdAt: new Date().toISOString(),
-          imageUrl: imageDataUrl,
-          imageName: imageFile.name,
-          patientInfo,
-          status: mlData.status || 'Completed',
-          isDemoData: false,
-          analysisSource: 'REAL_ML',
-          modelName: mlData.modelName || 'Swin-CBM',
-          topConcepts: mlData.topConcepts || [],
-          isEmergencyOverride: Boolean(mlData.isEmergencyOverride),
-          emergencyReasons: Array.isArray(mlData.emergencyReasons) ? mlData.emergencyReasons : [],
-          imageQuality: mlData.imageQuality || 'Good',
-          reliabilityStatus: mlData.reliabilityStatus || 'Real AI Vision Assessment (Swin-CBM)',
-          uncertaintyWarning: mlData.uncertaintyWarning || undefined,
-          possibleConditions: Array.isArray(mlData.possibleConditions) ? mlData.possibleConditions : [],
-          abnormalities: Array.isArray(mlData.abnormalities) ? mlData.abnormalities : [],
-          recommendedNextSteps: Array.isArray(mlData.recommendedNextSteps) ? mlData.recommendedNextSteps : [],
-          disclaimer: mlData.disclaimer,
-        };
-
-        saveAssessmentToHistory(realResult);
-        if (localStorage.getItem('token')) {
-          api.post('/skin-assessments', realResult).catch(() => {});
-        }
-        return realResult;
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
-      }
-      // Graceful fallback to local prototype demo if FastAPI service is offline
-    }
-  }
-
-  onStageChange?.(1);
-  await delayWithAbort(450, signal);
+  const formData = new FormData();
+  formData.append('file', imageFile);
+  formData.append('patientInfo', JSON.stringify(patientInfo));
 
   onStageChange?.(2);
-  await delayWithAbort(500, signal);
+  let res: Response;
+  try {
+    res = await fetch(`${ML_API_URL}/v1/derm/assess`, {
+      method: 'POST',
+      body: formData,
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new Error(
+      'The AI dermatology inference service is currently offline. Please try again later or submit your question directly to a verified ByteMed physician.'
+    );
+  }
 
+  if (!res.ok) {
+    let detail = 'AI dermatology inference failed.';
+    try {
+      const errBody = await res.json();
+      if (errBody?.detail) detail = String(errBody.detail);
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(detail);
+  }
+
+  const mlData = await res.json();
   onStageChange?.(3);
-  await delayWithAbort(400, signal);
+  await delayWithAbort(200, signal);
 
-  const hasEmergency = patientInfo.emergencyFlags && patientInfo.emergencyFlags.length > 0;
-  const isInconclusive = demoMode === 'inconclusive';
-
-  const id = `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  const customizedAbnormalities = DEMO_ABNORMALITIES_STANDARD.map((abn) => {
-    if (isInconclusive) {
-      return { ...abn, status: 'Not Observed' as const };
-    }
-    if (abn.name === 'Redness' && patientInfo.hasRedness === 'yes') {
-      return { ...abn, status: 'Detected' as const };
-    }
-    if (abn.name === 'Swelling' && patientInfo.hasSwelling === 'yes') {
-      return { ...abn, status: 'Detected' as const };
-    }
-    if (abn.name === 'Blisters' && patientInfo.hasBurning === 'yes') {
-      return { ...abn, status: 'Possible' as const };
-    }
-    return abn;
-  });
-
-  const result: AssessmentResult = {
-    id,
+  const realResult: AssessmentResult = {
+    id: `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`,
     createdAt: new Date().toISOString(),
     imageUrl: imageDataUrl,
     imageName: imageFile.name,
     patientInfo,
-    status: isInconclusive ? 'Inconclusive' : 'Completed',
-    isDemoData: true,
-    analysisSource: 'DEMO_FALLBACK',
-    isEmergencyOverride: hasEmergency,
-    emergencyReasons: hasEmergency ? patientInfo.emergencyFlags : [],
-    imageQuality: isInconclusive ? 'Unclear' : 'Good',
-    reliabilityStatus: isInconclusive
-      ? 'Unable to assess reliably'
-      : 'Preliminary Demo Pattern Match',
-    uncertaintyWarning: isInconclusive
-      ? 'DEMO INCONCLUSIVE STATE: The uploaded photograph lacked sharp focus or balanced lighting to evaluate dermatological features reliably. Please retake the photo in natural daylight or send directly to a ByteMed physician.'
-      : undefined,
-    possibleConditions: isInconclusive ? [] : DEMO_CONDITIONS_STANDARD,
-    abnormalities: customizedAbnormalities,
-    recommendedNextSteps: hasEmergency
-      ? [
-          'Seek immediate emergency medical care or visit the nearest hospital emergency department.',
-          'Call 112 / 108 / 911 if you have trouble breathing, throat/tongue swelling, or uncontrolled bleeding.',
-          'Do not rely on an AI image screening tool for urgent or life-threatening symptoms.',
-        ]
-      : isInconclusive
-      ? [
-          'Retake the photo in bright natural daylight without filters or heavy zoom.',
-          'Hold your phone 15–20 cm away and tap to focus on the affected skin region.',
-          'Send the query to a verified ByteMed dermatologist for clinical review.',
-        ]
-      : [
-          'Monitor changes in size, colour, scaling, or discomfort over the next 3–5 days.',
-          'Avoid self-prescribing steroid creams or unverified OTC mixtures.',
-          'Send this assessment to a verified ByteMed physician or consult a dermatologist in person.',
-          'Seek urgent medical attention if you notice spreading redness, fever, pus, or severe pain.',
-        ],
-    disclaimer:
-      'DEMO DATA NOTICE: This prototype demonstrates ByteMed’s AI Skin Assessment workflow using sample placeholder outputs. A real PyTorch/FastAPI Indian dermatology model will replace this mock service once training is completed. This is NOT a confirmed medical diagnosis.',
+    status: mlData.status || 'Completed',
+    isDemoData: false,
+    analysisSource: 'REAL_ML',
+    modelName: mlData.modelName || 'Swin-CBM',
+    topConcepts: mlData.topConcepts || [],
+    isEmergencyOverride: Boolean(mlData.isEmergencyOverride),
+    emergencyReasons: Array.isArray(mlData.emergencyReasons) ? mlData.emergencyReasons : [],
+    imageQuality: mlData.imageQuality || 'Good',
+    reliabilityStatus: mlData.reliabilityStatus || 'Real AI Vision Assessment (Swin-CBM)',
+    uncertaintyWarning: mlData.uncertaintyWarning || undefined,
+    possibleConditions: Array.isArray(mlData.possibleConditions) ? mlData.possibleConditions : [],
+    abnormalities: Array.isArray(mlData.abnormalities) ? mlData.abnormalities : [],
+    recommendedNextSteps: Array.isArray(mlData.recommendedNextSteps) ? mlData.recommendedNextSteps : [],
+    disclaimer: mlData.disclaimer,
   };
 
-  saveAssessmentToHistory(result);
-  // Persist to MongoDB when authenticated (non-blocking if offline)
+  saveAssessmentToHistory(realResult);
   if (localStorage.getItem('token')) {
-    api.post('/skin-assessments', result).catch(() => {});
+    api.post('/skin-assessments', realResult).catch(() => {});
   }
-  return result;
+  return realResult;
 }
 
 /**

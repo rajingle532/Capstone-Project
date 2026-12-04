@@ -14,6 +14,11 @@ function emitToRole(role, event, payload) {
   ioInstance.to(`role:${role}`).emit(event, payload);
 }
 
+function emitToRoom(roomId, event, payload) {
+  if (!ioInstance || !roomId) return;
+  ioInstance.to(roomId.toString()).emit(event, payload);
+}
+
 function emitBroadcast(event, payload) {
   if (!ioInstance) return;
   ioInstance.emit(event, payload);
@@ -23,5 +28,6 @@ module.exports = {
   init,
   emitToUser,
   emitToRole,
+  emitToRoom,
   emitBroadcast
 };

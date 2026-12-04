@@ -3,6 +3,7 @@ const Query = require('../models/Query');
 const User = require('../models/User');
 const Response = require('../models/Response');
 const { analyzeQuery, generateClinicalTitle } = require('../services/aiService');
+const { translateClinicalQuery } = require('../services/geminiService');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
 const { recordContribution } = require('../services/reputationService');
@@ -81,7 +82,9 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ message: 'Please describe what you are experiencing.' });
     }
 
-    const patientText = description.trim();
+    const rawPatientText = description.trim();
+    const { translatedText: patientText, originalLanguage, wasTranslated } =
+      await translateClinicalQuery(rawPatientText);
 
     // Verify patient if ID is provided
     let patient = null;
@@ -108,6 +111,9 @@ router.post('/', authenticateToken, async (req, res) => {
     const query = new Query({
       title: finalTitle,
       description: patientText,
+      originalDescription: wasTranslated ? rawPatientText : '',
+      originalLanguage,
+      wasTranslated,
       category: finalCategory,
       patientId: patientId || patient?._id,
       isAnonymous,

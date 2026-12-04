@@ -12,6 +12,9 @@ const FollowUpSchema = new mongoose.Schema({
 const QuerySchema = new mongoose.Schema({
   title: { type: String, required: true },
   description: { type: String, required: true },
+  originalDescription: { type: String, default: '' },
+  originalLanguage: { type: String, default: '' },
+  wasTranslated: { type: Boolean, default: false },
   category: { type: String, required: true },
   patientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   status: { 

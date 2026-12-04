@@ -96,38 +96,6 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     }
   };
 
-  const handleLoadDemoSample = () => {
-    if (!consentGiven) {
-      setError(
-        lang === 'hi'
-          ? 'कृपया पहले ऊपर दिए गए सहमति बॉक्स पर टिक करें।'
-          : 'Please check the consent box above before loading a sample photo.'
-      );
-      return;
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = 480;
-    canvas.height = 360;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#B87B50';
-      ctx.fillRect(0, 0, 480, 360);
-      ctx.fillStyle = '#9C5A3F';
-      ctx.beginPath();
-      ctx.ellipse(240, 180, 74, 52, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#D1B3A1';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const sampleFile = new File([blob], 'demo_skin_patch_sample.png', { type: 'image/png' });
-      onImageSelect(sampleFile, canvas.toDataURL('image/png'));
-      setError(null);
-    }, 'image/png');
-  };
-
   const photoTips = [
     {
       icon: Sun,
@@ -281,19 +249,6 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
               <CameraCapture onCapture={validateAndLoad} disabled={!consentGiven} />
             </div>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleLoadDemoSample();
-              }}
-              className="text-xs font-semibold text-[#5B2BE0] hover:underline pt-1 cursor-pointer"
-            >
-              {lang === 'hi'
-                ? 'या डेमो नमूना त्वचा फोटो के साथ परीक्षण करें'
-                : 'Or try with a demo sample skin photo'}
-            </button>
           </div>
         </div>
       ) : (

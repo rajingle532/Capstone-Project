@@ -88,7 +88,7 @@ router.post('/login', async (req, res) => {
 
     if (!isMatch) {
       return res.status(400).json({ 
-        message: 'Invalid credentials. For demo accounts, the password is: password123' 
+        message: 'Invalid email or password.' 
       });
     }
 

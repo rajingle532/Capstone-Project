@@ -5,7 +5,7 @@ const Feedback = require('../models/Feedback');
 const { recordContribution } = require('../services/reputationService');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
-const { emitToUser, emitBroadcast } = require('../services/realtimeBus');
+const { emitToUser, emitToRoom, emitBroadcast } = require('../services/realtimeBus');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -387,6 +387,16 @@ router.post('/:id/decline-call', authenticateToken, async (req, res) => {
       targetId: session?._id,
       details: { doctorId: req.params.id }
     });
+
+    const declinePayload = {
+      doctorId: req.params.id,
+      sessionId: session?._id || null,
+      message: 'The doctor is currently unavailable and declined the consultation.'
+    };
+    emitToRoom(req.params.id, 'call:declined', declinePayload);
+    if (session?.patientId) {
+      emitToUser(session.patientId, 'call:declined', declinePayload);
+    }
 
     emitBroadcast('doctors:updated', { doctorId: req.params.id, availability: 'AVAILABLE' });
     res.json({ declined: true });

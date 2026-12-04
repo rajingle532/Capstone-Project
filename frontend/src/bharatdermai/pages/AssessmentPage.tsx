@@ -43,7 +43,6 @@ export const AssessmentPage: React.FC = () => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [patientInfo, setPatientInfo] = useState<PatientInformation>(INITIAL_PATIENT_INFO);
   const [analysisStage, setAnalysisStage] = useState(0);
-  const [demoMode, setDemoMode] = useState<'standard' | 'inconclusive'>('standard');
   const [result, setResult] = useState<AssessmentResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [mlHealth, setMlHealth] = useState<{ online: boolean; modelCheckpoint?: string; device?: string }>({ online: false });
@@ -71,7 +70,6 @@ export const AssessmentPage: React.FC = () => {
         imageFile: selectedFile,
         imageDataUrl: previewUrl,
         patientInfo,
-        demoMode,
         signal: controller.signal,
         onStageChange: setAnalysisStage,
       });
@@ -261,22 +259,11 @@ export const AssessmentPage: React.FC = () => {
 
               <div className="p-3.5 rounded-xl bg-[#F8F9FE] border border-purple-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-900 flex items-center gap-2">
-                  <span className={`w-2 h-2 rounded-full ${mlHealth.online ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                  <span className={`w-2 h-2 rounded-full ${mlHealth.online ? 'bg-emerald-500' : 'bg-rose-500'}`} />
                   {mlHealth.online
                     ? `Live AI Engine Ready (${mlHealth.modelCheckpoint || 'Swin-CBM'})`
-                    : 'Offline Demo Fallback Mode (Start ml_service for live PyTorch AI)'}
+                    : 'AI Dermatology Service Offline — start ml_service to run live analysis'}
                 </span>
-                <select
-                  value={demoMode}
-                  onChange={(e) => setDemoMode(e.target.value as 'standard' | 'inconclusive')}
-                  aria-label="Select inference mode"
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-semibold text-slate-800 cursor-pointer"
-                >
-                  <option value="standard">
-                    {mlHealth.online ? 'Live Swin-CBM PyTorch Analysis' : 'Standard Demo Result'}
-                  </option>
-                  <option value="inconclusive">Simulate Unclear Image (&quot;Unable to assess reliably&quot;)</option>
-                </select>
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -291,8 +278,9 @@ export const AssessmentPage: React.FC = () => {
 
                 <button
                   type="button"
+                  disabled={!mlHealth.online}
                   onClick={handleStartAnalysis}
-                  className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-sm sm:text-base font-semibold inline-flex items-center space-x-2 shadow-xs cursor-pointer transition"
+                  className="min-h-[48px] px-6 py-2.5 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm sm:text-base font-semibold inline-flex items-center space-x-2 shadow-xs cursor-pointer transition"
                 >
                   <Sparkles className="w-4.5 h-4.5" />
                   <span>{lang === 'hi' ? 'AI आकलन शुरू करें' : 'Run AI Assessment'}</span>

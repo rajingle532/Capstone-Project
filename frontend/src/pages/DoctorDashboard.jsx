@@ -997,7 +997,7 @@ const DoctorDashboard = () => {
                 </Button>
               </div>
             ) : (
-              <div className="grid md:grid-cols-2 gap-6 items-start">
+              <div className="columns-1 md:columns-2 gap-6 lg:gap-7">
                 {filteredQueries.map((q) => (
                   <DoctorQueryCard
                     key={q._id}

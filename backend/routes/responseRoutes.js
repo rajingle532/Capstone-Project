@@ -4,6 +4,7 @@ const Query = require('../models/Query');
 const User = require('../models/User');
 const Feedback = require('../models/Feedback');
 const { evaluateDoctorResponse } = require('../services/aiService');
+const { translateToLanguage } = require('../services/geminiService');
 const { recordContribution, recomputeDoctorReputation } = require('../services/reputationService');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
@@ -37,11 +38,25 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
     // 1. Run AI Clinical Response Evaluation Pipeline
     const aiEvaluation = evaluateDoctorResponse(query.title + ' ' + query.description, content);
 
+    // 1b. Translate doctor's response into patient's original language if needed
+    let translatedContent = '';
+    let translatedLanguage = '';
+    if (
+      query.wasTranslated &&
+      query.originalLanguage &&
+      query.originalLanguage.toLowerCase() !== 'english'
+    ) {
+      translatedLanguage = query.originalLanguage;
+      translatedContent = await translateToLanguage(content, query.originalLanguage);
+    }
+
     // 2. Save Response with AI Evaluation and initial version
     const response = new Response({
       queryId,
       doctorId,
       currentContent: content,
+      translatedContent,
+      translatedLanguage,
       versions: [{ content, timestamp: new Date(), editReason: 'Initial published clinical guidance' }],
       aiEvaluation
     });

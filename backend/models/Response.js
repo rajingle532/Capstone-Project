@@ -29,6 +29,8 @@ const ResponseSchema = new mongoose.Schema({
   queryId: { type: mongoose.Schema.Types.ObjectId, ref: 'Query', required: true },
   doctorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   currentContent: { type: String, required: true },
+  translatedContent: { type: String, default: '' },
+  translatedLanguage: { type: String, default: '' },
   versions: [VersionSchema],
   
   // AI Response Evaluation (Doc 1: Sec 8, Doc 2: Sec 10)

@@ -38,7 +38,6 @@ import {
   FileCheck,
   Sliders,
   Camera,
-  ScanLine,
   BookOpen,
   Flag,
 } from 'lucide-react';
@@ -100,9 +99,10 @@ const COMMON_CONCERNS = [
 ];
 
 const EMERGENCY_REGIONS = {
+  IN: { name: 'India', number: '112', poison: '108' },
   US: { name: 'United States & Canada', number: '911', poison: '1-800-222-1222' },
   UK: { name: 'United Kingdom', number: '999', poison: '111' },
-  EU_IN: { name: 'Europe & India', number: '112', poison: '112' },
+  EU_IN: { name: 'Europe', number: '112', poison: '112' },
   AU: { name: 'Australia', number: '000', poison: '13 11 26' },
 };
 
@@ -234,7 +234,8 @@ const PatientDashboard = () => {
   const [availableDoctors, setAvailableDoctors] = useState([]);
   const [loadingQueries, setLoadingQueries] = useState(true);
 
-  // Primary Care Pathway
+  // Primary Care Pathway & Workspace View
+  const [activeWorkspaceView, setActiveWorkspaceView] = useState('care'); // 'care' | 'community'
   const [activeCareMode, setActiveCareMode] = useState('ask');
 
   // Filter & Search states
@@ -248,7 +249,7 @@ const PatientDashboard = () => {
   const [duration, setDuration] = useState('');
   const [severity, setSeverity] = useState('4');
   const [ageGroup, setAgeGroup] = useState('Adult (18–64)');
-  const [isAnonymous, setIsAnonymous] = useState(true);
+  const [isAnonymous, setIsAnonymous] = useState(false);
   const [attachedFiles, setAttachedFiles] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [bookingDocId, setBookingDocId] = useState(null);
@@ -259,7 +260,7 @@ const PatientDashboard = () => {
 
   // Region-aware emergency dispatch state
   const [emergencyRegion, setEmergencyRegion] = useState(() => {
-    return localStorage.getItem('bytemed_emergency_region') || 'US';
+    return localStorage.getItem('bytemed_emergency_region') || 'IN';
   });
 
   // Emergency banner dismiss state
@@ -270,12 +271,39 @@ const PatientDashboard = () => {
   // Voice dictation & clinical preset state
   const [isListening, setIsListening] = useState(false);
   const [voiceData, setVoiceData] = useState(null);
-  const [transcribingSample, setTranscribingSample] = useState(false);
   const speechRecognitionRef = useRef(null);
 
   // UI accordion & tips states
   const [showTips, setShowTips] = useState(false);
   const [expandedQueries, setExpandedQueries] = useState({});
+  const rightRailRef = useRef(null);
+  const [rightRailStickyTop, setRightRailStickyTop] = useState(96);
+  const showRightRail =
+    activeWorkspaceView === 'community' ||
+    (activeWorkspaceView === 'care' && activeCareMode === 'ask');
+
+  useEffect(() => {
+    const updateStickyTop = () => {
+      if (!rightRailRef.current) return;
+      const top = Math.min(96, window.innerHeight - rightRailRef.current.offsetHeight - 24);
+      setRightRailStickyTop(top);
+    };
+
+    updateStickyTop();
+    window.addEventListener('resize', updateStickyTop);
+    const observer =
+      typeof ResizeObserver !== 'undefined' && rightRailRef.current
+        ? new ResizeObserver(updateStickyTop)
+        : null;
+    if (observer && rightRailRef.current) {
+      observer.observe(rightRailRef.current);
+    }
+
+    return () => {
+      window.removeEventListener('resize', updateStickyTop);
+      observer?.disconnect();
+    };
+  }, [showRightRail]);
 
   // Follow-up, Triage Preview & Explainer Modals
   const [followUpModalQuery, setFollowUpModalQuery] = useState(null);
@@ -338,7 +366,7 @@ const PatientDashboard = () => {
     localStorage.setItem('bytemed_emergency_region', newReg);
   };
 
-  const currentEmergencyInfo = EMERGENCY_REGIONS[emergencyRegion] || EMERGENCY_REGIONS.US;
+  const currentEmergencyInfo = EMERGENCY_REGIONS[emergencyRegion] || EMERGENCY_REGIONS.IN;
 
   const fetchQueries = async () => {
     try {
@@ -404,7 +432,7 @@ const PatientDashboard = () => {
       const recognition = new SpeechRecognition();
       recognition.continuous = false;
       recognition.interimResults = false;
-      recognition.lang = 'en-US';
+      recognition.lang = navigator.language || 'en-IN';
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -446,27 +474,6 @@ const PatientDashboard = () => {
     } catch (err) {
       console.error('Voice dictation error:', err);
       setIsListening(false);
-    }
-  };
-
-  const handleVoicePreset = async (voiceSampleType) => {
-    setTranscribingSample(true);
-    try {
-      const { data } = await api.post('/queries/transcribe-voice', { voiceSampleType });
-      if (data?.transcript) {
-        setVoiceData({
-          transcript: data.transcript,
-          confidence: data.confidence || 0.94,
-          audioUrl: data.audioUrl || `mock_audio_sample_${voiceSampleType}.wav`,
-          isEdited: false
-        });
-        setDescription(data.transcript);
-        toast.info(`Transcribed clinical ${voiceSampleType} voice sample (${Math.round((data.confidence || 0.94) * 100)}% conf)`);
-      }
-    } catch {
-      toast.error('Could not load simulated voice sample.');
-    } finally {
-      setTranscribingSample(false);
     }
   };
 
@@ -516,8 +523,13 @@ const PatientDashboard = () => {
 
     setSubmitting(true);
     try {
-      const structuredHeader = `[Duration: ${duration || 'Not specified'} | Severity: ${severity}/10 | Patient: ${ageGroup}]`;
-      const fullClinicalDescription = `${structuredHeader}\n\n${cleanText}`;
+      const contextParts = [
+        duration ? `Duration: ${duration}` : null,
+        severity ? `Severity: ${severity}/10` : null,
+        ageGroup ? `Patient: ${ageGroup}` : null,
+      ].filter(Boolean);
+      const fullClinicalDescription =
+        contextParts.length > 0 ? `[${contextParts.join(' | ')}]\n\n${cleanText}` : cleanText;
 
       const payload = {
         description: fullClinicalDescription,
@@ -525,9 +537,9 @@ const PatientDashboard = () => {
         isAnonymous,
         voiceData: voiceData
           ? {
-              ...voiceData,
-              isEdited: cleanText !== (voiceData.transcript || '').trim()
-            }
+            ...voiceData,
+            isEdited: cleanText !== (voiceData.transcript || '').trim()
+          }
           : null,
         images: attachedFiles.map((f) => ({
           url: f.dataUrl || f.url,
@@ -562,7 +574,7 @@ const PatientDashboard = () => {
     } catch (err) {
       toast.error(
         err.response?.data?.message ||
-          'Doctor is currently in another consultation. Please try again in a few moments.'
+        'Doctor is currently in another consultation. Please try again in a few moments.'
       );
       fetchAvailableDoctors();
     } finally {
@@ -615,6 +627,7 @@ const PatientDashboard = () => {
         (q) =>
           (q.title || '').toLowerCase().includes(term) ||
           (q.description || '').toLowerCase().includes(term) ||
+          (q.originalDescription || '').toLowerCase().includes(term) ||
           (q.category || '').toLowerCase().includes(term)
       );
     }
@@ -765,27 +778,43 @@ const PatientDashboard = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setActiveWorkspaceView('care');
                     setActiveCareMode('ask');
-                    document
-                      .getElementById('care-pathway-card')
-                      ?.scrollIntoView({ behavior: 'smooth' });
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById('care-pathway-card')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    });
                   }}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white text-[#4C1D95] hover:bg-purple-50 text-xs sm:text-sm font-bold shadow-sm transition cursor-pointer inline-flex items-center gap-2"
+                  className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer inline-flex items-center gap-2 ${
+                    activeWorkspaceView === 'care'
+                      ? 'bg-white text-[#4C1D95] hover:bg-purple-50 shadow-sm'
+                      : 'bg-white/12 hover:bg-white/20 border border-white/25 text-white backdrop-blur-md font-semibold'
+                  }`}
                 >
-                  <MessageSquare className="w-4 h-4 text-[#5B2BE0]" />
+                  <MessageSquare className={`w-4 h-4 ${activeWorkspaceView === 'care' ? 'text-[#5B2BE0]' : 'text-purple-200'}`} />
                   <span>Ask a Doctor</span>
                 </button>
 
-                {ENABLE_AI_PHOTO_CHECK && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/patient/skin-assessment')}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/25 text-white text-xs sm:text-sm font-semibold backdrop-blur-md transition cursor-pointer inline-flex items-center gap-2"
-                  >
-                    <ScanLine className="w-4 h-4 text-purple-200" />
-                    <span>AI Skin Photo Check</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveWorkspaceView('community');
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById('community-board')
+                        ?.scrollIntoView({ behavior: 'smooth' });
+                    });
+                  }}
+                  className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm transition cursor-pointer inline-flex items-center gap-2 ${
+                    activeWorkspaceView === 'community'
+                      ? 'bg-white text-[#4C1D95] hover:bg-purple-50 font-bold shadow-sm'
+                      : 'bg-white/12 hover:bg-white/20 border border-white/25 text-white font-semibold backdrop-blur-md'
+                  }`}
+                >
+                  <BookOpen className={`w-4 h-4 ${activeWorkspaceView === 'community' ? 'text-[#5B2BE0]' : 'text-purple-200'}`} />
+                  <span>Community Q&amp;A</span>
+                </button>
 
                 <button
                   type="button"
@@ -795,14 +824,6 @@ const PatientDashboard = () => {
                   <Sparkles className="w-4 h-4 text-amber-300" />
                   <span>AI Symptom Copilot</span>
                 </button>
-
-                <Link
-                  to="/patient/assessments"
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-purple-100 hover:text-white text-xs sm:text-sm font-semibold backdrop-blur-md transition inline-flex items-center gap-2"
-                >
-                  <History className="w-4 h-4" />
-                  <span>My Skin Reports</span>
-                </Link>
               </div>
             </div>
 
@@ -811,10 +832,13 @@ const PatientDashboard = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setActiveWorkspaceView('community');
                   setFeedFilter('my');
-                  document
-                    .getElementById('community-board')
-                    ?.scrollIntoView({ behavior: 'smooth' });
+                  requestAnimationFrame(() => {
+                    document
+                      .getElementById('community-board')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  });
                 }}
                 className="text-left rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md p-3.5 sm:p-4 transition cursor-pointer"
               >
@@ -831,10 +855,13 @@ const PatientDashboard = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setActiveWorkspaceView('community');
                   setFeedFilter('answered');
-                  document
-                    .getElementById('community-board')
-                    ?.scrollIntoView({ behavior: 'smooth' });
+                  requestAnimationFrame(() => {
+                    document
+                      .getElementById('community-board')
+                      ?.scrollIntoView({ behavior: 'smooth' });
+                  });
                 }}
                 className="text-left rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md p-3.5 sm:p-4 transition cursor-pointer"
               >
@@ -851,23 +878,21 @@ const PatientDashboard = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (availableDoctors.length > 0) {
-                    setActiveCareMode('video');
+                  setActiveWorkspaceView('care');
+                  setActiveCareMode('video');
+                  requestAnimationFrame(() => {
                     document
                       .getElementById('care-pathway-card')
                       ?.scrollIntoView({ behavior: 'smooth' });
-                  } else if (ENABLE_AI_PHOTO_CHECK) {
-                    navigate('/patient/skin-assessment');
-                  }
+                  });
                 }}
                 className="text-left rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 backdrop-blur-md p-3.5 sm:p-4 transition cursor-pointer"
               >
                 <div className="flex items-center justify-between text-xs font-semibold text-purple-200">
                   <span>Live Doctors</span>
                   <span
-                    className={`w-2.5 h-2.5 rounded-full ${
-                      availableDoctors.length > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-300'
-                    }`}
+                    className={`w-2.5 h-2.5 rounded-full ${availableDoctors.length > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-300'
+                      }`}
                   />
                 </div>
                 <div className="text-2xl sm:text-3xl font-extrabold text-white tabular-nums mt-1">
@@ -888,148 +913,45 @@ const PatientDashboard = () => {
           {/* =================================================================
               COLUMN 1: CARE PATHWAY & COMMUNITY BOARD
              ================================================================= */}
-          <div className="lg:col-span-8 space-y-6">
+          <div className={`${showRightRail ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-6`}>
             {/* ---------------------------------------------------------------
                 CARD A: SYSTEMATIC CARE PATHWAY WORKSPACE
                --------------------------------------------------------------- */}
+            {activeWorkspaceView === 'care' && (
             <section
               id="care-pathway-card"
               aria-label="Choose Care Pathway"
               className="bg-white rounded-2xl p-5 sm:p-7 border border-purple-200/70 shadow-[0_6px_28px_rgba(30,16,80,0.05)] space-y-6"
             >
-              {/* Conversational Copilot Quick Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-gradient-to-r from-[#F8F9FE] to-purple-50/90 border border-purple-200/70">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#5B2BE0] text-white flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-slate-900">
-                      Not sure what to write to the doctor?
-                    </p>
-                    <p className="text-xs text-slate-600">
-                      Chat in English, Hindi, or Hinglish with ByteMed AI Copilot to draft a clear clinical summary.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCopilotOpen(true)}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white hover:bg-purple-100/70 text-[#4C1D95] border border-purple-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#5B2BE0]" />
-                  <span>Open AI Copilot</span>
-                </button>
-              </div>
-
-              {/* Segmented Care Pathway Switcher */}
-              <div
-                role="tablist"
-                aria-label="Care Options"
-                className="grid grid-cols-1 sm:grid-cols-2 p-1.5 rounded-2xl bg-[#F4F2FC] border border-purple-100 gap-1.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeCareMode === 'ask'}
-                  onClick={() => setActiveCareMode('ask')}
-                  className={`min-h-[54px] px-4 py-2.5 rounded-xl text-left transition cursor-pointer flex items-center justify-between ${
-                    activeCareMode === 'ask'
-                      ? 'bg-white text-slate-900 shadow-sm font-bold border border-purple-200/80'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
-                  }`}
-                >
-                  <div className="flex items-center space-x-3">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                        activeCareMode === 'ask'
-                          ? 'bg-purple-100 text-[#5B2BE0]'
-                          : 'bg-white text-slate-500'
-                      }`}
-                    >
-                      <MessageSquare className="w-4.5 h-4.5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-bold">Ask a Doctor</div>
-                      <div className="text-xs text-slate-500 font-normal">
-                        Written triage • Reply in 2–4 hours
-                      </div>
-                    </div>
-                  </div>
-                  {activeCareMode === 'ask' && (
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#5B2BE0] shrink-0" />
-                  )}
-                </button>
-
-                {availableDoctors.length > 0 || !ENABLE_AI_PHOTO_CHECK ? (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeCareMode === 'video'}
-                    onClick={() => setActiveCareMode('video')}
-                    className={`min-h-[54px] px-4 py-2.5 rounded-xl text-left transition cursor-pointer flex items-center justify-between ${
-                      activeCareMode === 'video'
-                        ? 'bg-white text-slate-900 shadow-sm font-bold border border-purple-200/80'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-3">
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                          activeCareMode === 'video'
-                            ? 'bg-purple-100 text-[#5B2BE0]'
-                            : 'bg-white text-slate-500'
-                        }`}
-                      >
-                        <Video className="w-4.5 h-4.5" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold">Talk to a Doctor Now</div>
-                        <div className="text-xs text-slate-500 font-normal">
-                          Live Video •{' '}
-                          {availableDoctors.length > 0 ? '~5 min wait' : 'Queue refreshing'}
-                        </div>
-                      </div>
-                    </div>
-                    {availableDoctors.length > 0 && (
-                      <span className="inline-flex items-center space-x-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        <span>Live</span>
-                      </span>
-                    )}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={false}
-                    onClick={() => navigate('/patient/skin-assessment')}
-                    className="min-h-[54px] px-4 py-2.5 rounded-xl text-left transition cursor-pointer flex items-center justify-between text-slate-700 hover:text-[#5B2BE0] hover:bg-white font-medium"
-                  >
-                    <div className="flex items-center space-x-3">
-                      <div className="w-9 h-9 rounded-xl bg-purple-50 text-[#5B2BE0] flex items-center justify-center">
-                        <Camera className="w-4.5 h-4.5" />
-                      </div>
-                      <div>
-                        <div className="text-sm font-bold">AI Skin Assessment (24/7)</div>
-                        <div className="text-xs text-slate-500 font-normal">
-                          Doctors offline • Instant photo check
-                        </div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center space-x-1 text-xs font-bold text-[#5B2BE0] bg-purple-50 px-2.5 py-1 rounded-full border border-purple-200 shrink-0">
-                      <Sparkles className="w-3.5 h-3.5 text-[#5B2BE0]" />
-                      <span>Open</span>
-                    </span>
-                  </button>
-                )}
-              </div>
-
               {/* -------------------------------------------------------------
                   MODE 1: SYSTEMATIC 3-STEP ASYNC QUESTION FORM
                  ------------------------------------------------------------- */}
               {activeCareMode === 'ask' && (
                 <div className="space-y-5 animate-in fade-in duration-150">
+                  {/* Conversational Copilot Quick Banner */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-gradient-to-r from-[#F8F9FE] to-purple-50/90 border border-purple-200/70">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-[#5B2BE0] text-white flex items-center justify-center shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-slate-900">
+                          Not sure what to write to the doctor?
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Chat in English, Hindi, or Hinglish with ByteMed AI Copilot to draft a clear clinical summary.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCopilotOpen(true)}
+                      className="min-h-[38px] px-3.5 py-2 rounded-xl bg-white hover:bg-purple-100/70 text-[#4C1D95] border border-purple-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#5B2BE0]" />
+                      <span>Open AI Copilot</span>
+                    </button>
+                  </div>
                   {/* Section Title & Tips Toggle */}
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div>
@@ -1044,16 +966,11 @@ const PatientDashboard = () => {
                     <button
                       type="button"
                       onClick={() => setShowTips(!showTips)}
-                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-[#5B2BE0] text-xs font-semibold inline-flex items-center space-x-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2BE0]"
+                      className="px-2 py-1 rounded-lg text-slate-500 hover:text-[#5B2BE0] hover:bg-purple-50 text-xs font-medium inline-flex items-center space-x-1 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2BE0]"
                       aria-expanded={showTips}
                     >
-                      <Info className="w-4 h-4" aria-hidden="true" />
-                      <span>{showTips ? 'Hide clinical tips' : 'Symptom tips'}</span>
-                      {showTips ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
+                      <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{showTips ? 'Hide tips' : 'Tips'}</span>
                     </button>
                   </div>
 
@@ -1094,16 +1011,10 @@ const PatientDashboard = () => {
                             key={idx}
                             type="button"
                             onClick={() => setDescription(item.text)}
-                            className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium transition cursor-pointer flex items-center space-x-2 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2BE0] ${
-                              item.isUrgent
-                                ? 'bg-rose-50/70 hover:bg-rose-50 text-rose-900 border-rose-200 hover:border-rose-300'
-                                : 'bg-slate-50 hover:bg-purple-50 text-slate-700 hover:text-[#5B2BE0] border-slate-200 hover:border-purple-200'
-                            }`}
+                            className="min-h-[40px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium transition cursor-pointer flex items-center space-x-2 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2BE0] bg-slate-50 hover:bg-purple-50 text-slate-700 hover:text-[#5B2BE0] border-slate-200 hover:border-purple-200"
                           >
                             <IconComponent
-                              className={`w-4 h-4 shrink-0 ${
-                                item.isUrgent ? 'text-rose-600' : 'text-[#5B2BE0]'
-                              }`}
+                              className="w-4 h-4 shrink-0 text-[#5B2BE0]"
                               aria-hidden="true"
                             />
                             <span>{item.label}</span>
@@ -1123,9 +1034,8 @@ const PatientDashboard = () => {
                             1
                           </span>
                           <Sliders className="w-3.5 h-3.5 text-[#5B2BE0]" />
-                          <span>Clinical Context (Optional)</span>
+                          <span>Clinical Context</span>
                         </span>
-                        <span className="text-xs text-slate-500">Helps physicians triage faster</span>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -1162,13 +1072,12 @@ const PatientDashboard = () => {
                               Discomfort level
                             </label>
                             <span
-                              className={`text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${
-                                numericSeverity <= 3
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : numericSeverity <= 6
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-rose-100 text-rose-800'
-                              }`}
+                              className={`text-xs font-bold px-2 py-0.5 rounded-full tabular-nums ${numericSeverity <= 3
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : numericSeverity <= 6
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                                }`}
                             >
                               {severity}/10 (
                               {numericSeverity <= 3
@@ -1232,11 +1141,10 @@ const PatientDashboard = () => {
                           <button
                             type="button"
                             onClick={handleToggleVoice}
-                            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer ${
-                              isListening
-                                ? 'bg-rose-100 text-rose-700 border border-rose-300 animate-pulse'
-                                : 'bg-slate-100 hover:bg-purple-50 text-slate-700 hover:text-[#5B2BE0] border border-slate-200'
-                            }`}
+                            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer ${isListening
+                              ? 'bg-rose-100 text-rose-700 border border-rose-300 animate-pulse'
+                              : 'bg-slate-100 hover:bg-purple-50 text-slate-700 hover:text-[#5B2BE0] border border-slate-200'
+                              }`}
                             aria-label={
                               isListening ? 'Stop voice recording' : 'Dictate symptoms using voice'
                             }
@@ -1253,23 +1161,6 @@ const PatientDashboard = () => {
                               </>
                             )}
                           </button>
-
-                          {[
-                            { id: 'cardio', label: 'Cardio Sample' },
-                            { id: 'derm', label: 'Derm Sample' },
-                            { id: 'neuro', label: 'Neuro Sample' }
-                          ].map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              disabled={transcribingSample}
-                              onClick={() => handleVoicePreset(preset.id)}
-                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-purple-50/70 hover:bg-purple-100 text-[#5B2BE0] border border-purple-200/80 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                              title="Simulate clinical speech-to-text sample"
-                            >
-                              {preset.label}
-                            </button>
-                          ))}
                         </div>
                       </div>
 
@@ -1319,9 +1210,8 @@ const PatientDashboard = () => {
                             <CategoryBadge category={triagePreview.predictedCategory} size="xs" />
                           </div>
                           <span
-                            className={`font-medium ${
-                              triagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
-                            }`}
+                            className={`font-medium ${triagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
+                              }`}
                           >
                             {triagePreview.safetySignal}
                           </span>
@@ -1388,14 +1278,12 @@ const PatientDashboard = () => {
                           role="switch"
                           aria-checked={isAnonymous}
                           onClick={() => setIsAnonymous(!isAnonymous)}
-                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#5B2BE0] ${
-                            isAnonymous ? 'bg-[#5B2BE0]' : 'bg-slate-300'
-                          }`}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#5B2BE0] ${isAnonymous ? 'bg-[#5B2BE0]' : 'bg-slate-300'
+                            }`}
                         >
                           <span
-                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                              isAnonymous ? 'translate-x-5' : 'translate-x-0'
-                            }`}
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isAnonymous ? 'translate-x-5' : 'translate-x-0'
+                              }`}
                           />
                         </button>
                       </div>
@@ -1550,19 +1438,25 @@ const PatientDashboard = () => {
                 </div>
               )}
             </section>
+            )}
 
             {/* ---------------------------------------------------------------
                 CARD B: COMMUNITY HEALTH INQUIRIES & ADVICE FEED
                --------------------------------------------------------------- */}
+            {activeWorkspaceView === 'community' && (
             <section
               id="community-board"
               aria-labelledby="community-feed-heading"
               className="space-y-4"
             >
               {/* Feed Controls Header */}
-              <div className="bg-white rounded-2xl p-4 sm:p-5 border border-purple-200/70 shadow-xs space-y-4">
+              <div className="bg-slate-50/90 rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-xs space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
                   <div>
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                      <MessageSquare className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Public Community Q&amp;A Board</span>
+                    </div>
                     <h2 id="community-feed-heading" className="text-lg font-bold text-slate-900">
                       Community Medical Questions &amp; Doctor Guidance
                     </h2>
@@ -1580,7 +1474,7 @@ const PatientDashboard = () => {
                         placeholder="Search questions or symptoms..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full min-h-[40px] pl-9 pr-8 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                        className="w-full min-h-[40px] pl-9 pr-8 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
                       />
                       {searchQuery && (
                         <button
@@ -1600,7 +1494,7 @@ const PatientDashboard = () => {
                         value={sortBy}
                         onChange={(e) => setSortBy(e.target.value)}
                         aria-label="Sort community inquiries"
-                        className="min-h-[40px] pl-8 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                        className="min-h-[40px] pl-8 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
                       >
                         <option value="newest">Newest first</option>
                         <option value="urgent">Urgent first</option>
@@ -1616,44 +1510,40 @@ const PatientDashboard = () => {
                     <button
                       type="button"
                       onClick={() => setFeedFilter('all')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        feedFilter === 'all'
-                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${feedFilter === 'all'
+                        ? 'bg-[#5B2BE0] text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                     >
                       All Inquiries
                     </button>
                     <button
                       type="button"
                       onClick={() => setFeedFilter('my')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        feedFilter === 'my'
-                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${feedFilter === 'my'
+                        ? 'bg-[#5B2BE0] text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                     >
                       My Questions ({myInquiriesCount})
                     </button>
                     <button
                       type="button"
                       onClick={() => setFeedFilter('answered')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        feedFilter === 'answered'
-                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${feedFilter === 'answered'
+                        ? 'bg-[#5B2BE0] text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                     >
                       Answered Only
                     </button>
                     <button
                       type="button"
                       onClick={() => setFeedFilter('emergency')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        feedFilter === 'emergency'
-                          ? 'bg-rose-600 text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${feedFilter === 'emergency'
+                        ? 'bg-rose-600 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
                     >
                       Urgent Triage
                     </button>
@@ -1666,11 +1556,10 @@ const PatientDashboard = () => {
                         key={cat}
                         type="button"
                         onClick={() => setSelectedCategory(cat)}
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition cursor-pointer ${
-                          selectedCategory === cat
-                            ? 'bg-slate-900 text-white font-bold'
-                            : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-                        }`}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition cursor-pointer ${selectedCategory === cat
+                          ? 'bg-slate-900 text-white font-bold'
+                          : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
                       >
                         {cat}
                       </button>
@@ -1721,7 +1610,7 @@ const PatientDashboard = () => {
               ) : (
                 <div className="space-y-4">
                   {filteredQueries.map((q) => {
-                    const parsedQuery = parseQueryDescription(q.description);
+                    const parsedQuery = parseQueryDescription(q.originalDescription || q.description);
                     const cleanBody = parsedQuery.body;
                     const isExpanded = !!expandedQueries[q._id];
                     const isLong = cleanBody.length > 240;
@@ -1737,11 +1626,10 @@ const PatientDashboard = () => {
                     return (
                       <article
                         key={q._id}
-                        className={`bg-white rounded-2xl p-5 sm:p-6 border transition-all shadow-xs space-y-3.5 ${
-                          isUrgent
-                            ? 'border-rose-300 bg-rose-50/10'
-                            : 'border-slate-200/90 hover:border-purple-200'
-                        }`}
+                        className={`bg-white rounded-2xl p-5 sm:p-6 border transition-all shadow-xs space-y-3.5 ${isUrgent
+                          ? 'border-rose-300 bg-rose-50/10'
+                          : 'border-slate-200/90 hover:border-purple-200'
+                          }`}
                       >
                         {/* Status Badges & Author Header */}
                         <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1999,26 +1887,30 @@ const PatientDashboard = () => {
                 </div>
               )}
             </section>
+            )}
           </div>
 
           {/* =================================================================
-              COLUMN 2: STICKY RIGHT CARE RAIL
+              COLUMN 2: RIGHT CARE RAIL (scrolls with page, sticks at bottom)
              ================================================================= */}
-          <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
+          {showRightRail && (
+          <aside
+            ref={rightRailRef}
+            className="lg:col-span-4 space-y-5 lg:sticky"
+            style={{ top: `${rightRailStickyTop}px` }}
+          >
             {/* 1. ON-DUTY DOCTOR CARD / AI SKIN PHOTO FALLBACK */}
             <div className="bg-white rounded-2xl p-5 border border-purple-200/70 shadow-xs space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div className="flex items-center space-x-2">
                   <span className="relative flex h-2.5 w-2.5">
                     <span
-                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                        availableDoctors.length > 0 ? 'bg-emerald-400' : 'bg-purple-400'
-                      }`}
+                      className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${availableDoctors.length > 0 ? 'bg-emerald-400' : 'bg-purple-400'
+                        }`}
                     />
                     <span
-                      className={`relative inline-flex rounded-full h-2.5 w-2.5 ${
-                        availableDoctors.length > 0 ? 'bg-emerald-500' : 'bg-[#5B2BE0]'
-                      }`}
+                      className={`relative inline-flex rounded-full h-2.5 w-2.5 ${availableDoctors.length > 0 ? 'bg-emerald-500' : 'bg-[#5B2BE0]'
+                        }`}
                     />
                   </span>
                   <h3 className="font-bold text-sm sm:text-base text-slate-900">
@@ -2029,11 +1921,10 @@ const PatientDashboard = () => {
                 </div>
 
                 <span
-                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${
-                    availableDoctors.length > 0
-                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
-                      : 'text-[#5B2BE0] bg-purple-50 border-purple-200'
-                  }`}
+                  className={`text-xs font-bold px-2.5 py-0.5 rounded-full border tabular-nums ${availableDoctors.length > 0
+                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                    : 'text-[#5B2BE0] bg-purple-50 border-purple-200'
+                    }`}
                 >
                   {availableDoctors.length}{' '}
                   {availableDoctors.length === 1 ? 'doctor online' : 'doctors online'}
@@ -2148,18 +2039,13 @@ const PatientDashboard = () => {
                 </div>
               ) : ENABLE_AI_PHOTO_CHECK ? (
                 <div className="p-4 sm:p-5 rounded-xl bg-purple-50/75 border border-purple-200 space-y-3 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-2">
-                      <div className="w-8 h-8 rounded-xl bg-white text-[#5B2BE0] flex items-center justify-center shadow-xs">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <h4 className="font-bold text-sm text-slate-900">
-                        Instant AI photo check (24/7)
-                      </h4>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-8 h-8 rounded-xl bg-white text-[#5B2BE0] flex items-center justify-center shadow-xs">
+                      <Sparkles className="w-4 h-4" />
                     </div>
-                    <span className="text-xs font-bold text-[#5B2BE0] bg-white px-2 py-0.5 rounded-full border border-purple-200">
-                      24/7
-                    </span>
+                    <h4 className="font-bold text-sm text-slate-900">
+                      Instant AI photo check (24/7)
+                    </h4>
                   </div>
 
                   <p className="text-xs text-slate-600 leading-relaxed">
@@ -2167,18 +2053,18 @@ const PatientDashboard = () => {
                     offline.
                   </p>
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-semibold text-slate-600 bg-white px-2.5 py-1 rounded-md border border-slate-200">
-                      Not a diagnosis
-                    </span>
+                  <div className="space-y-2 pt-1">
                     <button
                       type="button"
                       onClick={() => navigate('/patient/skin-assessment')}
-                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold transition flex items-center space-x-1.5 shadow-xs cursor-pointer"
+                      className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold transition flex items-center justify-center space-x-1.5 shadow-xs cursor-pointer"
                     >
                       <Camera className="w-3.5 h-3.5" />
                       <span>Start AI Skin Check</span>
                     </button>
+                    <p className="text-[11px] text-slate-500 text-center">
+                      For preliminary guidance only — not a medical diagnosis.
+                    </p>
                   </div>
                 </div>
               ) : (
@@ -2191,63 +2077,7 @@ const PatientDashboard = () => {
               )}
             </div>
 
-            {/* 2. SKIN HEALTH & RECORDS TOOLKIT (Systematic Quick Links) */}
-            <div className="bg-white rounded-2xl p-5 border border-purple-200/70 shadow-xs space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span className="font-bold text-xs sm:text-sm text-slate-900 flex items-center space-x-1.5">
-                  <ScanLine className="w-4 h-4 text-[#5B2BE0]" />
-                  <span>Skin Health &amp; Reports</span>
-                </span>
-                <span className="text-xs font-semibold text-[#5B2BE0] bg-purple-50 px-2 py-0.5 rounded-full">
-                  Toolkit
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                {ENABLE_AI_PHOTO_CHECK && (
-                  <Link
-                    to="/patient/skin-assessment"
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8F9FE] hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 transition group"
-                  >
-                    <div className="flex items-center space-x-2.5">
-                      <Camera className="w-4 h-4 text-[#5B2BE0]" />
-                      <span className="text-xs font-semibold text-slate-800 group-hover:text-[#5B2BE0]">
-                        New AI Skin Photo Check
-                      </span>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#5B2BE0]" />
-                  </Link>
-                )}
-
-                <Link
-                  to="/patient/assessments"
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8F9FE] hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 transition group"
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <History className="w-4 h-4 text-[#5B2BE0]" />
-                    <span className="text-xs font-semibold text-slate-800 group-hover:text-[#5B2BE0]">
-                      My Assessment Reports
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#5B2BE0]" />
-                </Link>
-
-                <Link
-                  to="/patient/skin-health"
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-[#F8F9FE] hover:bg-purple-50 border border-slate-200/80 hover:border-purple-200 transition group"
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <BookOpen className="w-4 h-4 text-[#5B2BE0]" />
-                    <span className="text-xs font-semibold text-slate-800 group-hover:text-[#5B2BE0]">
-                      Skin Condition Library
-                    </span>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#5B2BE0]" />
-                </Link>
-              </div>
-            </div>
-
-            {/* 3. REGION-AWARE EMERGENCY HELPLINE CARD */}
+            {/* 2. REGION-AWARE EMERGENCY HELPLINE CARD */}
             <div className="bg-white rounded-2xl p-5 border border-purple-200/70 shadow-xs space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="font-bold text-xs sm:text-sm text-slate-900 flex items-center space-x-1.5">
@@ -2261,9 +2091,10 @@ const PatientDashboard = () => {
                   className="text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-slate-700 cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#5B2BE0]"
                   aria-label="Select emergency region"
                 >
+                  <option value="IN">India (112)</option>
                   <option value="US">USA / Canada (911)</option>
                   <option value="UK">United Kingdom (999)</option>
-                  <option value="EU_IN">Europe / India (112)</option>
+                  <option value="EU_IN">Europe (112)</option>
                   <option value="AU">Australia (000)</option>
                 </select>
               </div>
@@ -2354,6 +2185,7 @@ const PatientDashboard = () => {
               </div>
             </div>
           </aside>
+          )}
         </div>
 
         {/* ===================================================================
@@ -2752,7 +2584,8 @@ const ResponsesSection = ({ queryId }) => {
       </div>
 
       {responses.map((r) => {
-        const parsed = parseStructuredAdvice(r.currentContent || '');
+        const displayContent = r.translatedContent || r.currentContent || '';
+        const parsed = parseStructuredAdvice(displayContent);
 
         return (
           <div
