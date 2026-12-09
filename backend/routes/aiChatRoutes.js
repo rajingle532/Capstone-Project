@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { authenticateToken } = require('../middleware/auth');
+const Query = require('../models/Query');
+const { authenticateToken, requireRole } = require('../middleware/auth');
 const { analyzeQuery } = require('../services/aiService');
 const { generateChatCompletion, generateStructuredJson, getLlmStatus } = require('../services/llmClient');
 
@@ -237,6 +238,7 @@ function formatAssessmentForPrompt(assessmentContext) {
 async function callExternalClinicalLLM({
   messages,
   assessmentContext,
+  healthProfile = null,
   style,
   triageResult,
   imageBase64 = null,
@@ -249,6 +251,13 @@ async function callExternalClinicalLLM({
       ? 'Respond in natural, clear Hinglish (Roman Hindi mixed with clear medical English terms), easy for an Indian patient to understand.'
       : 'Respond in clear, empathetic, patient-friendly English.';
 
+  const hpParts = [];
+  if (healthProfile?.allergies?.length) hpParts.push(`Known Allergies: ${healthProfile.allergies.join(', ')}`);
+  if (healthProfile?.chronicConditions?.length) hpParts.push(`Chronic Conditions: ${healthProfile.chronicConditions.join(', ')}`);
+  if (healthProfile?.currentMedications?.length) hpParts.push(`Current Medications: ${healthProfile.currentMedications.join(', ')}`);
+  if (healthProfile?.bloodGroup) hpParts.push(`Blood Group: ${healthProfile.bloodGroup}`);
+  const safetyContextStr = hpParts.length ? hpParts.join(' | ') : 'None disclosed.';
+
   const systemPrompt = [
     'You are ByteMed AI Clinical Copilot — a cautious, supportive pre-consultation triage and patient education assistant (never a replacement for a licensed doctor).',
     styleInstruction,
@@ -258,7 +267,9 @@ async function callExternalClinicalLLM({
     '3. Keep answers structured, concise (under 240 words), with bullet points when helpful.',
     '4. Ask at most 2 focused clarifying questions if duration, severity, triggers, or prior creams/medicines are still missing.',
     '5. When a Skin Check AI assessment or patient photo is attached, explain what the top differential probabilities and visual concepts mean in plain language, warn against unprescribed steroid combination creams, and suggest sending the summary to a verified ByteMed dermatologist.',
+    '6. Respect any disclosed Patient Health Safety Profile (never suggest remedies/OTC options conflicting with their allergies or chronic conditions).',
     `Safety Triage Signal: category=${triageResult.predictedCategory}, urgency=${triageResult.urgencyLevel}, emergency=${triageResult.isEmergency}`,
+    `Patient Health Safety Profile: ${safetyContextStr}`,
     `Attached Skin Assessment Context:\n${formatAssessmentForPrompt(assessmentContext)}`,
   ].join('\n');
 
@@ -664,6 +675,7 @@ router.post('/chat', authenticateToken, async (req, res) => {
       llmResult = await callExternalClinicalLLM({
         messages: sanitizedMessages,
         assessmentContext,
+        healthProfile: req.user?.healthProfile || null,
         style,
         triageResult,
         imageBase64: cleanImageBase64,
@@ -976,6 +988,176 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('[Vision Triage Error]:', error);
     return res.status(500).json({ error: 'Unable to analyze uploaded image.' });
+  }
+});
+
+/**
+ * POST /api/ai/doctor-draft
+ * Physician-only AI Clinical Scribe Copilot: drafts structured, allergy-aware clinical guidance
+ * with red-flag escalation & follow-up points for human doctor review before publishing.
+ */
+router.post('/doctor-draft', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+  try {
+    const {
+      queryId = null,
+      title = '',
+      description = '',
+      category = 'General Medicine',
+      imageObservations = [],
+      patientSafetyContext = null,
+      clinicalFocus = '',
+    } = req.body || {};
+
+    let qDoc = null;
+    if (queryId) {
+      qDoc = await Query.findById(queryId).lean();
+    }
+
+    const effectiveTitle = String(title || qDoc?.title || 'Patient Clinical Inquiry').trim();
+    const effectiveDesc = String(description || qDoc?.description || '').trim();
+    if (!effectiveDesc) {
+      return res.status(400).json({ error: 'Case description or queryId is required to draft clinical guidance.' });
+    }
+
+    const effectiveCategory = String(category || qDoc?.category || 'General Medicine').trim();
+    const obsList = Array.isArray(imageObservations) && imageObservations.length
+      ? imageObservations
+      : Array.isArray(qDoc?.media?.images)
+      ? qDoc.media.images.map((img) => img.aiObservation).filter(Boolean)
+      : [];
+    const safety = patientSafetyContext || qDoc?.patientSafetyContext || {};
+    const allergies = Array.isArray(safety?.allergies) ? safety.allergies : [];
+    const conditions = Array.isArray(safety?.chronicConditions) ? safety.chronicConditions : [];
+    const meds = Array.isArray(safety?.currentMedications) ? safety.currentMedications : [];
+
+    const allergyAlert = allergies.length
+      ? `ALLERGY ALERT: Patient reports sensitivity to ${allergies.join(', ')} — verify zero cross-reactivity before recommending medications.`
+      : null;
+
+    const triage = analyzeQuery({
+      title: effectiveTitle,
+      description: effectiveDesc,
+      transcript: qDoc?.media?.voice?.transcript || '',
+      imageObservations: obsList,
+    });
+
+    let draftPayload = null;
+    let provider = 'bytemed-doctor-scribe-fallback';
+    let model = 'ByteMed Clinical Scribe v1';
+    let fallbackUsed = true;
+
+    try {
+      const systemPrompt = [
+        'You are a clinical medical scribe assisting a licensed ByteMed physician drafting a patient response.',
+        'Your output is strictly a DRAFT for physician review and editing before publishing.',
+        'Include 4 clear sections: Clinical Impression, Recommended Steps, When to Seek In-Person Care, and Follow-up.',
+        'Always honor disclosed patient allergies, chronic conditions, and active medications.',
+        'Return strict JSON with keys:',
+        '- draftResponse (string, well-structured, compassionate, ~160-240 words using headings Clinical Impression:, Recommended Steps:, When to Seek In-Person Care:, Follow-up:)',
+        '- redFlagsChecklist (array of 3 concise red flag strings specific to this case)',
+        '- differentialConsiderations (array of 2-3 concise possibilities)',
+      ].join(' ');
+
+      const userPrompt = [
+        `Specialty: ${effectiveCategory}`,
+        `Case Title: ${effectiveTitle}`,
+        `Patient Description: ${effectiveDesc}`,
+        obsList.length ? `Visual AI / Photo Notes: ${obsList.join(' | ')}` : '',
+        allergies.length ? `Patient Known Allergies (CRITICAL): ${allergies.join(', ')}` : 'Allergies: None reported',
+        conditions.length ? `Chronic Conditions: ${conditions.join(', ')}` : '',
+        meds.length ? `Current Medications: ${meds.join(', ')}` : '',
+        clinicalFocus ? `Doctor Emphasis Request: ${clinicalFocus}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const llmRes = await generateStructuredJson({
+        systemPrompt,
+        userPrompt,
+        temperature: 0.25,
+        maxTokens: 750,
+        timeoutMs: 18000,
+      });
+
+      if (llmRes?.data && typeof llmRes.data.draftResponse === 'string' && llmRes.data.draftResponse.trim().length > 40) {
+        draftPayload = {
+          draftResponse: llmRes.data.draftResponse.trim(),
+          redFlagsChecklist: Array.isArray(llmRes.data.redFlagsChecklist)
+            ? llmRes.data.redFlagsChecklist.slice(0, 4).map(String)
+            : [],
+          differentialConsiderations: Array.isArray(llmRes.data.differentialConsiderations)
+            ? llmRes.data.differentialConsiderations.slice(0, 4).map(String)
+            : [],
+        };
+        provider = llmRes.provider;
+        model = llmRes.model;
+        fallbackUsed = false;
+      }
+    } catch (err) {
+      console.warn('[Doctor Scribe LLM Fallback]:', err.message);
+    }
+
+    if (!draftPayload) {
+      const safetyCautions = [];
+      if (allergies.length) {
+        safetyCautions.push(`Check cross-reactivity against reported allergies (${allergies.join(', ')}) before initiating any pharmacotherapy.`);
+      }
+      if (conditions.length) {
+        safetyCautions.push(`Factor in history of ${conditions.join(', ')} when selecting symptomatic relief.`);
+      }
+      if (meds.length) {
+        safetyCautions.push(`Screen for drug interactions with current medications (${meds.join(', ')}).`);
+      }
+
+      const redFlagBlock = triage.isEmergency
+        ? 'Seek immediate emergency medical evaluation (call 108 / 112 or visit the nearest ER right away) — do not wait for outpatient follow-up.'
+        : 'Seek immediate in-person evaluation (call 108 / 112 or visit an urgent clinic) if you develop severe worsening pain, persistent high fever (>101°F), shortness of breath, spreading redness/pus, dizziness, or allergic swelling.';
+
+      const obsSummary = obsList.length
+        ? `\nVisual Findings Context: ${obsList[0]}`
+        : '';
+
+      const fallbackDraft = [
+        `Clinical Impression: Based on your described presentation (${effectiveTitle}) within ${effectiveCategory}, a focused differential evaluation is warranted rather than confirming a single cause remotely.${obsSummary}`,
+        '',
+        'Recommended Steps:',
+        '1. Follow gentle supportive symptom care (hydration, rest, and avoiding known irritants/unprescribed combination creams).',
+        safetyCautions.length
+          ? `2. Safety Check: ${safetyCautions.join(' ')}`
+          : '2. Track symptom onset, severity trend, and triggers over the next 24–48 hours.',
+        '',
+        `When to Seek In-Person Care:\n${redFlagBlock}`,
+        '',
+        'Follow-up:\nIf symptoms do not meaningfully improve within 48–72 hours, arrange an in-person physical examination or ByteMed live video consultation for targeted diagnostic testing.',
+      ].join('\n');
+
+      draftPayload = {
+        draftResponse: fallbackDraft,
+        redFlagsChecklist: triage.isEmergency
+          ? ['Immediate ER evaluation (108 / 112)', 'Monitor vital signs & consciousness', 'Avoid driving yourself to emergency care']
+          : ['Worsening pain or spreading lesions', 'High fever (>101°F) or systemic chills', 'Breathing difficulty or facial swelling'],
+        differentialConsiderations: [
+          `Primary ${effectiveCategory} evaluation`,
+          'Secondary inflammatory vs infectious overlap',
+        ],
+      };
+    }
+
+    return res.json({
+      ...draftPayload,
+      allergyAlert,
+      safetyApplied: {
+        allergies,
+        chronicConditions: conditions,
+        currentMedications: meds,
+      },
+      provider,
+      model,
+      fallbackUsed,
+    });
+  } catch (error) {
+    console.error('[Doctor AI Scribe Error]:', error);
+    return res.status(500).json({ error: 'Unable to draft clinical response right now.' });
   }
 });
 

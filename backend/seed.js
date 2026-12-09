@@ -54,7 +54,15 @@ async function seed() {
       email: 'patient.alice@bytemed.com',
       password: passwordHash,
       role: 'PATIENT',
-      accountState: 'ACTIVE'
+      accountState: 'ACTIVE',
+      healthProfile: {
+        bloodGroup: 'O+',
+        allergies: ['Penicillin', 'Sulfa drugs'],
+        chronicConditions: ['Mild Asthma'],
+        currentMedications: ['Cetirizine 10mg SOS'],
+        emergencyContact: 'Mom — +91-98765-43210',
+        updatedAt: new Date()
+      }
     });
 
     const patientBob = await User.create({
@@ -186,6 +194,12 @@ async function seed() {
       category: 'Cardiology',
       patientId: patientAlice._id,
       isAnonymous: false,
+      patientSafetyContext: {
+        bloodGroup: 'O+',
+        allergies: ['Penicillin', 'Sulfa drugs'],
+        chronicConditions: ['Mild Asthma'],
+        currentMedications: ['Cetirizine 10mg SOS']
+      },
       status: 'OPEN',
       media: {
         voice: {

@@ -168,12 +168,21 @@ router.post('/', authenticateToken, async (req, res) => {
       ? title.trim()
       : (aiAnalysis.suggestedTitle || generateClinicalTitle(patientText, finalCategory));
 
+    const hp = patient?.healthProfile || {};
+    const patientSafetyContext = {
+      bloodGroup: hp.bloodGroup || '',
+      allergies: Array.isArray(hp.allergies) ? hp.allergies : [],
+      chronicConditions: Array.isArray(hp.chronicConditions) ? hp.chronicConditions : [],
+      currentMedications: Array.isArray(hp.currentMedications) ? hp.currentMedications : [],
+    };
+
     const query = new Query({
       title: finalTitle,
       description: patientText,
       category: finalCategory,
       patientId: patientId || patient?._id,
       isAnonymous,
+      patientSafetyContext,
       media: {
         voice: voiceData ? {
           hasVoice: true,

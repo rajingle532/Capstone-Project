@@ -694,6 +694,58 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       'Completed LiveSession record in MongoDB persisted in-call Rx chat messages'
     );
 
+    // 13. Patient Health Safety Profile & Doctor AI Clinical Scribe Copilot
+    console.log('\n13. Testing Health Safety Profile, Anonymous Allergy Context & Doctor AI Scribe...');
+    const hpUpdate = await request('PUT', '/api/auth/health-profile', {
+      bloodGroup: 'A+',
+      allergies: ['Aspirin', 'Penicillin'],
+      chronicConditions: ['Eczema'],
+      currentMedications: ['Cetirizine 10mg'],
+      emergencyContact: 'Mom +91-98765-43210'
+    }, aliceToken);
+    assert(
+      hpUpdate.status === 200 &&
+      hpUpdate.data?.user?.healthProfile?.bloodGroup === 'A+' &&
+      hpUpdate.data.user.healthProfile.allergies?.includes('Aspirin'),
+      'Patient health & allergy safety profile updated cleanly'
+    );
+
+    const hpQuery = await request('POST', '/api/queries', {
+      description: 'Persistent itchy red dry patches behind both knees for 5 days with skin dryness.',
+      isAnonymous: true
+    }, aliceToken);
+    assert(
+      hpQuery.status === 201 &&
+      hpQuery.data?.patientSafetyContext?.allergies?.includes('Penicillin'),
+      'Patient allergy safety context attached cleanly onto new query'
+    );
+
+    const docViewQueries = await request('GET', '/api/queries', null, smithToken);
+    const viewedSafetyQuery = Array.isArray(docViewQueries.data) && docViewQueries.data.find((q) => q._id === hpQuery.data?._id);
+    assert(
+      Boolean(viewedSafetyQuery) &&
+      viewedSafetyQuery.patientId?.name === 'Anonymous Patient' &&
+      viewedSafetyQuery.patientSafetyContext?.allergies?.includes('Aspirin'),
+      'Doctor sees anonymous patient safety alerts without exposing patient identity'
+    );
+
+    const patDraftBlocked = await request('POST', '/api/ai/doctor-draft', {
+      queryId: hpQuery.data?._id,
+      description: 'Persistent itchy red dry patches behind both knees.'
+    }, aliceToken);
+    assert(patDraftBlocked.status === 403, 'RBAC Guard: Patient rejected from Doctor AI Scribe endpoint (403)');
+
+    const docDraftRes = await request('POST', '/api/ai/doctor-draft', {
+      queryId: hpQuery.data?._id
+    }, smithToken);
+    assert(
+      docDraftRes.status === 200 &&
+      typeof docDraftRes.data?.draftResponse === 'string' &&
+      docDraftRes.data.draftResponse.length > 60 &&
+      String(docDraftRes.data?.allergyAlert || '').includes('Aspirin'),
+      `Doctor AI Scribe drafted allergy-aware clinical response via provider=${docDraftRes.data?.provider}`
+    );
+
     console.log('\n=====================================================');
     console.log(`  Tests Completed: ${passed} PASSED, ${failed} FAILED  `);
     console.log('=====================================================');
