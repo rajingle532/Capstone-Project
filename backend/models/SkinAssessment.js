@@ -5,6 +5,7 @@ const SkinAssessmentSchema = new mongoose.Schema(
     assessmentId: { type: String, required: true, index: true },
     patientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     imageUrl: { type: String, default: '' },
+    saliencyMapUrl: { type: String, default: '' },
     imageName: { type: String, default: 'skin-upload.jpg' },
     patientInfo: { type: mongoose.Schema.Types.Mixed, default: {} },
     status: { type: String, enum: ['Completed', 'Inconclusive', 'Processing'], default: 'Completed' },

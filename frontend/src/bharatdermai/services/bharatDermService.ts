@@ -31,6 +31,7 @@ function buildRealMlAssessment(
     id: `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`,
     createdAt: new Date().toISOString(),
     imageUrl: imageDataUrl,
+    saliencyMapUrl: mlData.saliencyMapUrl || undefined,
     imageName: imageFile.name,
     patientInfo,
     status: mlData.status || 'Completed',

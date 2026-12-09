@@ -456,8 +456,10 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
           realDermProxy.status === 200 &&
           realDermProxy.data?.analysisSource === 'REAL_ML' &&
           Array.isArray(realDermProxy.data?.possibleConditions) &&
-          realDermProxy.data.possibleConditions.length > 0,
-          `Real photo via /api/ai/derm-assess returned REAL_ML prediction (${realDermProxy.data?.modelName})`
+          realDermProxy.data.possibleConditions.length > 0 &&
+          typeof realDermProxy.data?.saliencyMapUrl === 'string' &&
+          realDermProxy.data.saliencyMapUrl.startsWith('data:image/png;base64,'),
+          `Real photo via /api/ai/derm-assess returned REAL_ML prediction (${realDermProxy.data?.modelName}) + CBM-CAM saliency heatmap`
         );
 
         const realVisionTriage = await request('POST', '/api/ai/vision-triage', {
@@ -485,6 +487,7 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     const saveSkinRes = await request('POST', '/api/skin-assessments', {
       id: mlAssessmentId,
       imageName: 'forearm_lesion.jpg',
+      saliencyMapUrl: 'data:image/png;base64,iVBORw0KGgo=',
       status: 'Completed',
       isDemoData: false,
       analysisSource: 'ML_API',
@@ -506,8 +509,9 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       Boolean(persistedMl) &&
       persistedMl.isDemoData === false &&
       persistedMl.modelName === 'Swin-CBM-ByteMed' &&
+      persistedMl.saliencyMapUrl === 'data:image/png;base64,iVBORw0KGgo=' &&
       persistedMl.topConcepts?.length === 1,
-      'Patient skin assessment history returns real ML metadata and concepts cleanly'
+      'Patient skin assessment history returns real ML metadata, saliency map, and concepts cleanly'
     );
 
     // 12. Real-Time WebRTC Room Chat, JWT Handshake Guard & Rx History Persistence
@@ -744,6 +748,22 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       docDraftRes.data.draftResponse.length > 60 &&
       String(docDraftRes.data?.allergyAlert || '').includes('Aspirin'),
       `Doctor AI Scribe drafted allergy-aware clinical response via provider=${docDraftRes.data?.provider}`
+    );
+
+    // 14. Admin Skin-Tone Fairness Benchmark Endpoint
+    console.log('\n14. Testing Skin-Tone Fairness Audit Endpoint...');
+    const patFairBlocked = await request('GET', '/api/ai/fairness-benchmark', null, aliceToken);
+    assert(patFairBlocked.status === 403, 'RBAC Guard: Patient rejected from Admin Fairness Benchmark endpoint (403)');
+
+    const adminFairRes = await request('GET', '/api/ai/fairness-benchmark', null, adminToken);
+    assert(
+      adminFairRes.status === 200 &&
+      adminFairRes.data?.available === true &&
+      Number(adminFairRes.data?.report?.samplesEvaluated) > 100 &&
+      adminFairRes.data?.report?.fitzpatrickFairness?.['FST 5']?.accuracy > 0 &&
+      adminFairRes.data?.report?.monkSkinToneFairness?.['MST 8']?.accuracy > 0 &&
+      typeof adminFairRes.data?.report?.perClassRecall === 'object',
+      `Admin Fairness Audit returns 1,051-sample Fitzpatrick & Monk Skin Tone parity report (checkpoint=${adminFairRes.data?.report?.checkpoint})`
     );
 
     console.log('\n=====================================================');

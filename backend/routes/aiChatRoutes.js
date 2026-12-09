@@ -1,4 +1,6 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
 const Query = require('../models/Query');
 const { authenticateToken, requireRole } = require('../middleware/auth');
@@ -759,6 +761,71 @@ router.get('/ml-health', async (req, res) => {
       status: 'OFFLINE',
       error: err.message,
     });
+  }
+});
+
+// GET /api/ai/fairness-benchmark — Clinical AI Equity & Holdout Evaluation Metrics (Admin / Moderator)
+router.get('/fairness-benchmark', authenticateToken, requireRole('ADMIN', 'MODERATOR'), async (req, res) => {
+  try {
+    const reportPath = path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+    if (!fs.existsSync(reportPath)) {
+      return res.status(404).json({
+        available: false,
+        message: 'Fairness benchmark report not found. Run evaluate_checkpoints.py first.',
+      });
+    }
+
+    const raw = await fs.promises.readFile(reportPath, 'utf-8');
+    const report = JSON.parse(raw);
+
+    const fstEntries = Object.entries(report.fitzpatrickFairness || {});
+    const mstEntries = Object.entries(report.monkSkinToneFairness || {});
+
+    const weightedMean = (entries) => {
+      let totalN = 0;
+      let weightedSum = 0;
+      for (const [, val] of entries) {
+        const count = Number(val?.count || 0);
+        const acc = Number(val?.accuracy || 0);
+        totalN += count;
+        weightedSum += count * acc;
+      }
+      return totalN > 0 ? Number((weightedSum / totalN).toFixed(4)) : null;
+    };
+
+    const darkerFst = fstEntries.filter(([k]) => /FST\s*[56]/i.test(k));
+    const darkerMst = mstEntries.filter(([k]) => /MST\s*[678]/i.test(k));
+    const fstAccs = fstEntries.map(([, v]) => Number(v?.accuracy || 0));
+    const mstAccs = mstEntries.map(([, v]) => Number(v?.accuracy || 0));
+
+    let liveMl = { online: false, status: 'OFFLINE' };
+    const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    try {
+      const mlRes = await fetch(`${mlUrl}/health`, { signal: AbortSignal.timeout(1500) });
+      if (mlRes.ok) {
+        const data = await mlRes.json();
+        liveMl = { online: data?.status === 'ONLINE', ...data };
+      }
+    } catch {
+      // Non-blocking runtime check
+    }
+
+    return res.json({
+      available: true,
+      report,
+      derived: {
+        darkerFitzpatrickParity: weightedMean(darkerFst),
+        darkerMonkParity: weightedMean(darkerMst),
+        fitzpatrickSpread: fstAccs.length ? Number((Math.max(...fstAccs) - Math.min(...fstAccs)).toFixed(4)) : 0,
+        monkSpread: mstAccs.length ? Number((Math.max(...mstAccs) - Math.min(...mstAccs)).toFixed(4)) : 0,
+        confidenceAbstentionGate: 0.30,
+      },
+      liveMl,
+      evaluatedAt: (await fs.promises.stat(reportPath)).mtime.toISOString(),
+    });
+  } catch (err) {
+    console.error('[Fairness Benchmark Read Error]:', err);
+    return res.status(500).json({ error: 'Unable to load skin-tone fairness benchmark report.' });
   }
 });
 

@@ -12,6 +12,9 @@ import {
   Stethoscope,
   Send,
   Lock,
+  Flame,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AssessmentResult } from '../../types/assessment';
 import {
@@ -47,6 +50,7 @@ export const AssessmentResults: React.FC<AssessmentResultsProps> = ({
   const [sendingToDoctors, setSendingToDoctors] = useState(false);
   const [sentQueryId, setSentQueryId] = useState<string | null>(null);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [showHeatmap, setShowHeatmap] = useState(Boolean(assessment.saliencyMapUrl));
 
   const handleSendToDoctors = async () => {
     setSendingToDoctors(true);
@@ -131,16 +135,45 @@ export const AssessmentResults: React.FC<AssessmentResultsProps> = ({
       {/* Top Grid: A. Uploaded Image + D. Assessment Reliability */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-5 bg-white rounded-2xl border border-purple-100/90 p-5 shadow-xs space-y-3">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900">
-            {lang === 'hi' ? 'A. अपलोड की गई फोटो' : 'A. Uploaded Image'}
-          </h3>
-          <div className="rounded-xl bg-[#F8F9FE] border border-slate-200 h-56 flex items-center justify-center overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+              {lang === 'hi' ? 'A. अपलोड की गई फोटो' : 'A. Uploaded Image'}
+            </h3>
+            {assessment.saliencyMapUrl && (
+              <button
+                type="button"
+                onClick={() => setShowHeatmap((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  showHeatmap
+                    ? 'bg-orange-50 text-orange-700 border-orange-300 shadow-2xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-purple-300 hover:text-[#5B2BE0]'
+                }`}
+              >
+                {showHeatmap ? <EyeOff className="w-3.5 h-3.5" /> : <Flame className="w-3.5 h-3.5 text-orange-500" />}
+                <span>
+                  {showHeatmap
+                    ? lang === 'hi' ? 'हीटमैप छुपाएं' : 'Hide AI Heatmap'
+                    : lang === 'hi' ? 'AI हीटमैप दिखाएं' : 'AI Attention Heatmap'}
+                </span>
+              </button>
+            )}
+          </div>
+          <div className="rounded-xl bg-[#F8F9FE] border border-slate-200 h-56 flex items-center justify-center overflow-hidden p-2">
             {assessment.imageUrl ? (
-              <img
-                src={assessment.imageUrl}
-                alt="Evaluated skin condition"
-                className="max-w-full max-h-full object-contain"
-              />
+              <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+                <img
+                  src={assessment.imageUrl}
+                  alt="Evaluated skin condition"
+                  className="max-h-52 w-auto h-auto max-w-full block rounded-lg"
+                />
+                {showHeatmap && assessment.saliencyMapUrl && (
+                  <img
+                    src={assessment.saliencyMapUrl}
+                    alt="Swin-CBM spatial attention heatmap"
+                    className="absolute inset-0 w-full h-full object-fill pointer-events-none rounded-lg mix-blend-screen sm:mix-blend-normal"
+                  />
+                )}
+              </div>
             ) : (
               <div className="text-center text-slate-500 space-y-1 p-4">
                 <ImageIcon className="w-8 h-8 mx-auto text-slate-400" />
@@ -148,6 +181,19 @@ export const AssessmentResults: React.FC<AssessmentResultsProps> = ({
               </div>
             )}
           </div>
+          {showHeatmap && assessment.saliencyMapUrl && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                <Eye className="w-3.5 h-3.5" />
+                <span>{lang === 'hi' ? 'Swin-CBM फोकस क्षेत्र' : 'Swin-CBM Lesion Focus'}</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-300">Low</span>
+                <span className="w-16 h-2 rounded-full bg-gradient-to-r from-cyan-400 via-amber-400 to-rose-600" />
+                <span className="text-rose-300 font-bold">High</span>
+              </div>
+            </div>
+          )}
           <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
             <span>
               <strong>{lang === 'hi' ? 'स्थान:' : 'Location:'}</strong>{' '}
