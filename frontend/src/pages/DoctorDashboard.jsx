@@ -550,7 +550,7 @@ const DoctorDashboard = () => {
     <div className="min-h-[100dvh] bg-[#F6F4FE] flex flex-col font-sans text-slate-800 selection:bg-purple-100 selection:text-[#5B2BE0]">
       <Navbar />
 
-      <main className="flex-1 max-w-[1780px] w-full mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 sm:py-8 space-y-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {/* =====================================================================
             LIVE INCOMING PATIENT CONSULTATION BANNER
            ===================================================================== */}

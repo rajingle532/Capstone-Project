@@ -899,7 +899,7 @@ const PatientDashboard = () => {
           aria-label="Medical Emergency Notice"
           className="w-full bg-rose-50 border-b border-rose-200 text-rose-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs sm:text-sm font-medium z-50 transition-all duration-200"
         >
-          <div className="max-w-[1780px] mx-auto flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
             <div className="flex items-center space-x-2.5 min-w-0">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
               <p className="leading-snug">
@@ -942,7 +942,7 @@ const PatientDashboard = () => {
          ===================================================================== */}
       <main
         id="main-content"
-        className="flex-1 w-full max-w-[1780px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-4 sm:py-6 space-y-6"
+        className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-6"
       >
         {/* ===================================================================
             SYSTEMATIC PATIENT HERO CARE COMMAND BAR
