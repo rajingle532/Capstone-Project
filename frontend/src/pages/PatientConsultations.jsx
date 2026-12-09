@@ -17,8 +17,8 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import { RankBadge, Modal, Button } from '../components/ui';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 
 function escapeHtml(val) {
@@ -126,22 +126,24 @@ const PatientConsultations = () => {
   const [ratingComment, setRatingComment] = useState('');
   const [submittingRating, setSubmittingRating] = useState(false);
 
-  const loadConsultations = async () => {
-    if (!userId) return;
-    setLoading(true);
-    try {
-      const { data } = await api.get(`/doctors/patient-records/${userId}`);
-      setSessions(Array.isArray(data) ? data : []);
-    } catch {
-      toast.error('Unable to load your live consultation history right now.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadConsultations();
-  }, [userId]);
+    if (!userId) return;
+    let active = true;
+    api
+      .get(`/doctors/patient-records/${userId}`)
+      .then(({ data }) => {
+        if (active) setSessions(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (active) toast.error('Unable to load your live consultation history right now.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId, toast]);
 
   const handleCopyRx = async (session) => {
     const rxNotes = (session.chatMessages || [])

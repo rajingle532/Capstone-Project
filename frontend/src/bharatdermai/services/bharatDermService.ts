@@ -250,7 +250,7 @@ export async function runDemoSkinAssessment({
       : isInconclusive
       ? [
           'Retake the photo in bright natural daylight without filters or heavy zoom.',
-          'Hold your phone 15–20 cm away and tap to focus on the affected skin region.',
+          'Hold your phone 15-20 cm away and tap to focus on the affected skin region.',
           'Send the query to a verified ByteMed dermatologist for clinical review.',
         ]
       : [

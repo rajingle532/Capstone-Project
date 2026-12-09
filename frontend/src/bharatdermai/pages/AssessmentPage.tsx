@@ -12,7 +12,7 @@ import {
 import Navbar from '../../components/Navbar';
 import { PatientInformation, AssessmentResult } from '../types/assessment';
 import { runDemoSkinAssessment, checkMlServiceHealth } from '../services/bharatDermService';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageContextStore';
 import ImageUploader from '../components/assessment/ImageUploader';
 import PatientInformationForm from '../components/assessment/PatientInformationForm';
 import AnalysisLoader from '../components/assessment/AnalysisLoader';

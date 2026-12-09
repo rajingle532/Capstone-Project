@@ -1,6 +1,7 @@
 import React, { useContext, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, AuthContext } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
+import { AuthContext } from './context/authContextStore';
 import { ToastProvider } from './context/ToastContext';
 import { LanguageProvider } from './bharatdermai/context/LanguageContext';
 

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import api from '../api';
 import { getSocket } from '../socket';
@@ -9,7 +9,8 @@ import {
   ChevronDown, Stethoscope, UserCheck, Clock,
   Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck
 } from 'lucide-react';
-import RankBadge, { parseRankLevel } from './ui/RankBadge';
+import RankBadge from './ui/RankBadge';
+import { parseRankLevel } from './ui/rankUtils';
 
 const DEMO_ACCOUNTS = [
   {
@@ -75,21 +76,23 @@ const Navbar = () => {
 
   const currentUserId = user?.id || user?._id;
 
-  const fetchNotifications = async () => {
-    if (!currentUserId) return;
-    try {
-      const { data } = await api.get(`/notifications/user/${currentUserId}`);
-      setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
-      setUnreadCount(typeof data?.unreadCount === 'number' ? data.unreadCount : 0);
-    } catch {
-      // Keep quiet on transient background poll
-    }
-  };
-
   useEffect(() => {
     if (!currentUserId) return;
-    fetchNotifications();
-    const timer = setInterval(fetchNotifications, 20000);
+    let active = true;
+
+    const loadNotifs = async () => {
+      try {
+        const { data } = await api.get(`/notifications/user/${currentUserId}`);
+        if (!active) return;
+        setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
+        setUnreadCount(typeof data?.unreadCount === 'number' ? data.unreadCount : 0);
+      } catch {
+        // Keep quiet on transient background poll
+      }
+    };
+
+    loadNotifs();
+    const timer = setInterval(loadNotifs, 20000);
 
     const socket = getSocket();
     socket.emit('register-user', { userId: currentUserId, role: user?.role });
@@ -101,6 +104,7 @@ const Navbar = () => {
     socket.on('notification:new', handleNewNotif);
 
     return () => {
+      active = false;
       clearInterval(timer);
       socket.off('notification:new', handleNewNotif);
     };

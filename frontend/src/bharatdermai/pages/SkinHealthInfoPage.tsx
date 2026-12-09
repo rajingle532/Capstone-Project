@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 import { SKIN_HEALTH_CATEGORIES } from '../data/mockSkinData';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageContextStore';
 import MedicalDisclaimer from '../components/common/MedicalDisclaimer';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {

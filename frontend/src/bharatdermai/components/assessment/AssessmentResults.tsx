@@ -21,9 +21,9 @@ import {
   downloadAssessmentReport,
   forwardAssessmentToByteMedDoctors,
 } from '../../services/bharatDermService';
-import { useLanguage } from '../../context/LanguageContext';
-import { AuthContext } from '../../../context/AuthContext';
-import { useToast } from '../../../context/ToastContext';
+import { useLanguage } from '../../context/languageContextStore';
+import { AuthContext } from '../../../context/authContextStore';
+import { useToast } from '../../../context/useToast';
 import PossibleConditionCard from './PossibleConditionCard';
 import SkinAbnormalityCard from './SkinAbnormalityCard';
 import EmergencySafetyAlert from '../common/EmergencySafetyAlert';

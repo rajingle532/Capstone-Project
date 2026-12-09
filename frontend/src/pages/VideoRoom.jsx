@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useContext } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 import {
   PhoneOff,
@@ -204,18 +204,9 @@ const VideoRoom = () => {
   useEffect(() => {
     drawerTabRef.current = drawerTab;
     if (drawerTab === 'chat') {
-      chatMessages.forEach((m) => {
-        if (m?.id) readMsgIdsRef.current.add(m.id);
-      });
-      setUnreadCount(0);
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    } else {
-      const nextUnread = chatMessages.filter(
-        (m) => String(m.senderId) !== String(userId) && m?.id && !readMsgIdsRef.current.has(m.id)
-      ).length;
-      setUnreadCount(nextUnread);
     }
-  }, [chatMessages, drawerTab, userId]);
+  }, [chatMessages, drawerTab]);
 
   const unlockRemoteAudio = async () => {
     const audioEl = remoteAudioRef.current;
@@ -233,11 +224,18 @@ const VideoRoom = () => {
 
   // Sync dedicated remote <audio> mute state
   useEffect(() => {
-    if (remoteAudioRef.current) {
-      remoteAudioRef.current.muted = speakerMuted;
-      if (!speakerMuted) {
-        unlockRemoteAudio();
-      }
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    audioEl.muted = speakerMuted;
+    if (!speakerMuted) {
+      audioEl
+        .play()
+        .then(() => setAudioBlocked(false))
+        .catch((err) => {
+          if (err?.name === 'NotAllowedError') {
+            setAudioBlocked(true);
+          }
+        });
     }
   }, [speakerMuted]);
 
@@ -578,6 +576,16 @@ const VideoRoom = () => {
 
       socket.on('room-chat-history', ({ messages }) => {
         if (!Array.isArray(messages)) return;
+        let unseenAdded = 0;
+        for (const m of messages) {
+          if (m?.id) {
+            if (drawerTabRef.current === 'chat') {
+              readMsgIdsRef.current.add(m.id);
+            } else if (String(m.senderId) !== String(userId) && !readMsgIdsRef.current.has(m.id)) {
+              unseenAdded += 1;
+            }
+          }
+        }
         setChatMessages((prev) => {
           const seen = new Set(prev.map((m) => m.id));
           const merged = [...prev];
@@ -589,16 +597,26 @@ const VideoRoom = () => {
           }
           return merged;
         });
+        if (drawerTabRef.current !== 'chat' && unseenAdded > 0) {
+          setUnreadCount(unseenAdded);
+        }
       });
 
       socket.on('room-chat-message', (msg) => {
         if (!msg?.text) return;
+        const isOwn = String(msg.senderId) === String(userId);
+        if (msg.id) {
+          if (drawerTabRef.current === 'chat') {
+            readMsgIdsRef.current.add(msg.id);
+          } else if (!isOwn && !readMsgIdsRef.current.has(msg.id)) {
+            setUnreadCount((prev) => prev + 1);
+          }
+        }
         setChatMessages((prev) => {
           if (msg.id && prev.some((m) => m.id === msg.id)) return prev;
           return [...prev, msg];
         });
         setPeerTyping(null);
-        const isOwn = String(msg.senderId) === String(userId);
         if (!isOwn && drawerTabRef.current !== 'chat' && msg.messageType === 'RX_NOTE') {
           toast.info(`Rx instruction received from ${msg.senderName || 'Doctor'} — open Live Chat`);
         }
@@ -637,7 +655,7 @@ const VideoRoom = () => {
         socketRef.current = null;
       }
     };
-  }, [id, userId, userRole]);
+  }, [id, userId, userRole, toast]);
 
   const handleReconnectMedia = () => {
     if (!socketRef.current) return;
@@ -679,8 +697,21 @@ const VideoRoom = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const markChatRead = () => {
+    chatMessages.forEach((m) => {
+      if (m?.id) readMsgIdsRef.current.add(m.id);
+    });
+    setUnreadCount(0);
+  };
+
   const toggleDrawerTab = (tab) => {
-    setDrawerTab((prev) => (prev === tab ? null : tab));
+    setDrawerTab((prev) => {
+      const next = prev === tab ? null : tab;
+      if (next === 'chat') {
+        markChatRead();
+      }
+      return next;
+    });
   };
 
   const emitTypingSignal = (isTyping) => {
@@ -731,6 +762,7 @@ const VideoRoom = () => {
       return;
     }
     if (sendRoomMessage(rxBody, 'RX_NOTE')) {
+      markChatRead();
       setDrawerTab('chat');
       toast.success('Rx note delivered to patient in live room chat!');
     }

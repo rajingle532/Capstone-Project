@@ -1,7 +1,7 @@
 import React from 'react';
 import { Info, Check } from 'lucide-react';
 import { PossibleCondition } from '../../types/assessment';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 
 interface PossibleConditionCardProps {
   condition: PossibleCondition;

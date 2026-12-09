@@ -77,9 +77,11 @@ router.post('/transcribe-voice', async (req, res) => {
           audioUrl: `patient_voice_${Date.now()}.${ext}`,
         });
       } catch (sttErr) {
-        return res.status(502).json({
+        const httpStatus = sttErr.status === 429 ? 429 : 502;
+        return res.status(httpStatus).json({
           error: `Speech-to-text transcription failed: ${sttErr.message}`,
           sttAvailable: false,
+          quotaExceeded: sttErr.status === 429,
           status: sttErr.status || null,
         });
       }

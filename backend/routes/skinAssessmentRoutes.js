@@ -41,7 +41,7 @@ router.post('/', authenticateToken, async (req, res) => {
           disclaimer: payload.disclaimer || ''
         }
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     res.status(201).json(doc);

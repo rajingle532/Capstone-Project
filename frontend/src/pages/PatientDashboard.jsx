@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
@@ -333,10 +333,14 @@ const PatientDashboard = () => {
     }
   };
 
+  const rawUserName = user?.name || '';
+  const currentUserIdStr = user?.id ? user.id.toString() : '';
+
   const patientFirstName = useMemo(() => {
-    if (!user?.name) return 'Alice';
-    return user.name.trim().split(' ')[0];
-  }, [user?.name]);
+    const trimmed = rawUserName.trim();
+    if (!trimmed) return 'Alice';
+    return trimmed.split(' ')[0];
+  }, [rawUserName]);
 
   // Live AI Routing & Urgency Preview (non-blocking)
   useEffect(() => {
@@ -345,7 +349,6 @@ const PatientDashboard = () => {
       .map((f) => f.aiObservation || (!f.analyzing ? f.name : ''))
       .filter(Boolean);
     if (cleanText.length < 30 && !attachedFiles.some((f) => f.aiObservation)) {
-      setTriagePreview(null);
       return;
     }
 
@@ -415,18 +418,43 @@ const PatientDashboard = () => {
   };
 
   useEffect(() => {
-    fetchQueries();
-    fetchAvailableDoctors();
-    const interval = setInterval(fetchAvailableDoctors, 6000);
+    let active = true;
+    const syncQueries = async () => {
+      try {
+        const url =
+          selectedCategory === 'All'
+            ? '/queries'
+            : `/queries?category=${encodeURIComponent(selectedCategory)}`;
+        const { data } = await api.get(url);
+        if (active) setQueries(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Error fetching queries:', err);
+      } finally {
+        if (active) setLoadingQueries(false);
+      }
+    };
+    const syncAvailableDoctors = async () => {
+      try {
+        const { data } = await api.get('/doctors/available');
+        if (active) setAvailableDoctors(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Error fetching available doctors:', err);
+      }
+    };
+
+    syncQueries();
+    syncAvailableDoctors();
+    const interval = setInterval(syncAvailableDoctors, 6000);
 
     const socket = getSocket();
-    const onQueriesSync = () => fetchQueries();
-    const onDoctorsSync = () => fetchAvailableDoctors();
+    const onQueriesSync = () => syncQueries();
+    const onDoctorsSync = () => syncAvailableDoctors();
     socket.on('response:created', onQueriesSync);
     socket.on('query:updated', onQueriesSync);
     socket.on('doctors:updated', onDoctorsSync);
 
     return () => {
+      active = false;
       clearInterval(interval);
       socket.off('response:created', onQueriesSync);
       socket.off('query:updated', onQueriesSync);
@@ -814,7 +842,7 @@ const PatientDashboard = () => {
     } else if (feedFilter === 'my') {
       result = result.filter((q) => {
         const pId = q.patientId?._id || q.patientId;
-        return pId && user?.id && pId.toString() === user.id.toString();
+        return pId && currentUserIdStr && pId.toString() === currentUserIdStr;
       });
     }
 
@@ -831,26 +859,31 @@ const PatientDashboard = () => {
     }
 
     return result;
-  }, [queries, searchQuery, feedFilter, sortBy, user?.id]);
+  }, [queries, searchQuery, feedFilter, sortBy, currentUserIdStr]);
 
   const myInquiriesCount = useMemo(() => {
     return queries.filter((q) => {
       const pId = q.patientId?._id || q.patientId;
-      return pId && user?.id && pId.toString() === user.id.toString();
+      return pId && currentUserIdStr && pId.toString() === currentUserIdStr;
     }).length;
-  }, [queries, user?.id]);
+  }, [queries, currentUserIdStr]);
 
   const myAnsweredCount = useMemo(() => {
     return queries.filter((q) => {
       const pId = q.patientId?._id || q.patientId;
       return (
         pId &&
-        user?.id &&
-        pId.toString() === user.id.toString() &&
+        currentUserIdStr &&
+        pId.toString() === currentUserIdStr &&
         (q.status === 'ANSWERED' || q.status === 'RESOLVED')
       );
     }).length;
-  }, [queries, user?.id]);
+  }, [queries, currentUserIdStr]);
+
+  const visibleTriagePreview =
+    description.trim().length >= 30 || attachedFiles.some((f) => f.aiObservation)
+      ? triagePreview
+      : null;
 
   const activeDoctor = availableDoctors[selectedDocIndex] || availableDoctors[0];
   const numericSeverity = Number(severity);
@@ -1541,19 +1574,19 @@ const PatientDashboard = () => {
                       </div>
 
                       {/* Live AI Clinical Routing Preview Pill */}
-                      {triagePreview && (
+                      {visibleTriagePreview && (
                         <div className="p-3 rounded-xl bg-purple-50/75 border border-purple-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex items-center space-x-2">
                             <Sparkles className="w-4 h-4 text-[#5B2BE0] shrink-0" />
                             <span className="font-semibold text-slate-700">AI Routing Preview:</span>
-                            <CategoryBadge category={triagePreview.predictedCategory} size="xs" />
+                            <CategoryBadge category={visibleTriagePreview.predictedCategory} size="xs" />
                           </div>
                           <span
                             className={`font-medium ${
-                              triagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
+                              visibleTriagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
                             }`}
                           >
-                            {triagePreview.safetySignal}
+                            {visibleTriagePreview.safetySignal}
                           </span>
                         </div>
                       )}
@@ -3060,15 +3093,27 @@ const ResponsesSection = ({ queryId }) => {
   };
 
   useEffect(() => {
-    fetchResponses();
+    let active = true;
+    const syncResponses = async () => {
+      try {
+        const { data } = await api.get(`/responses/query/${queryId}`);
+        if (active) setResponses(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    syncResponses();
     const socket = getSocket();
     const onResponseCreated = (payload) => {
       if (!payload?.queryId || payload.queryId === queryId) {
-        fetchResponses();
+        syncResponses();
       }
     };
     socket.on('response:created', onResponseCreated);
     return () => {
+      active = false;
       socket.off('response:created', onResponseCreated);
     };
   }, [queryId]);

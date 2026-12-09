@@ -239,7 +239,7 @@ router.post('/:id/book', authenticateToken, async (req, res) => {
     const doctor = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'DOCTOR', availability: 'AVAILABLE' },
       { $set: { availability: 'RESERVED' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!doctor) {
@@ -488,7 +488,7 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
     const doctor = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'DOCTOR' },
       { $set: { availability: 'AVAILABLE' }, $inc: { liveSessionsCount: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!doctor) {

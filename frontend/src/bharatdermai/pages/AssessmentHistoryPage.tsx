@@ -17,7 +17,7 @@ import {
   fetchAssessmentHistoryFromServer,
   downloadAssessmentReport,
 } from '../services/bharatDermService';
-import { useLanguage } from '../context/LanguageContext';
+import { useLanguage } from '../context/languageContextStore';
 import AssessmentResults from '../components/assessment/AssessmentResults';
 
 type FilterTab = 'All' | AssessmentStatus;

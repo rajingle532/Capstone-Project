@@ -1,6 +1,6 @@
 import React from 'react';
 import { CheckCircle2, Loader2, X, ShieldCheck } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 
 interface AnalysisLoaderProps {
   imageUrl: string | null;

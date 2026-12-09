@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import api from '../api';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import Navbar from '../components/Navbar';
 import {
   ShieldCheck,
@@ -63,17 +63,19 @@ const AdminDashboard = () => {
     let active = true;
     const loadInitial = async () => {
       try {
-        const [metricsRes, verRes, casesRes, auditRes] = await Promise.all([
+        const [metricsRes, verRes, casesRes, auditRes, fairnessRes] = await Promise.all([
           api.get('/moderation/ops-metrics'),
           api.get('/moderation/verifications'),
           api.get('/moderation/cases'),
-          api.get('/moderation/audit-trail')
+          api.get('/moderation/audit-trail'),
+          api.get('/ai/fairness-benchmark').catch(() => ({ data: null }))
         ]);
         if (!active) return;
         setOpsMetrics(metricsRes.data || null);
         setDoctors(Array.isArray(verRes.data) ? verRes.data : []);
         setCases(Array.isArray(casesRes.data) ? casesRes.data : []);
         setAuditTrail(Array.isArray(auditRes.data) ? auditRes.data : []);
+        setFairnessData(fairnessRes?.data || null);
       } catch (err) {
         if (active) {
           toast.error(err.response?.data?.message || 'Failed to load Admin Trust & Safety data');
@@ -86,7 +88,7 @@ const AdminDashboard = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [toast]);
 
   const handleVerificationDecision = async (docId, decision) => {
     setBusyId(docId);
