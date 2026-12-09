@@ -35,9 +35,10 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 
 ## 🛠️ Tech Stack
 
-* **Frontend**: React 19, Vite, Tailwind CSS v4, Lucide React, React Router 7, Axios
-* **Backend**: Node.js, Express 5, MongoDB, Mongoose, JWT, BcryptJS
-* **Architecture**: Modular Monolith with Event-driven Domain Design
+* **Frontend**: React 19, Vite, Tailwind CSS v4, Lucide React, React Router 7, Axios, Socket.IO Client
+* **Backend**: Node.js, Express 5, Socket.IO, MongoDB, Mongoose, JWT, BcryptJS
+* **Dermatology ML Microservice**: PyTorch, `timm` Swin-CBM (`CBM_ByteMed_finetuned.pth`), FastAPI, Uvicorn
+* **Architecture**: Modular Monolith with Event-driven Domain Design + Real-Time WebRTC/ML Inference
 
 ---
 
@@ -45,9 +46,15 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 
 ### Prerequisites
 * [Node.js](https://nodejs.org/) (v18 or higher)
+* [Python](https://www.python.org/) (3.10–3.12 with PyTorch + FastAPI + Uvicorn + `timm` installed)
 * [MongoDB](https://www.mongodb.com/) (running locally on port 27017 or a MongoDB Atlas URI)
 
-### Installation
+### Quick Launch (All 3 Services on Windows)
+```powershell
+.\start_bytemed.ps1
+```
+
+### Manual Installation & Launch
 
 1. **Clone the repository:**
    ```bash
@@ -55,15 +62,21 @@ ByteMed is a collaborative telehealth and physician response platform designed t
    cd Capstone-Project
    ```
 
-2. **Setup Backend:**
+2. **Start Dermatology ML Model API (Port 8000):**
+   ```bash
+   pip install -r ml_service/requirements.txt  # or torch timm fastapi uvicorn pillow numpy pandas
+   python ml_service/app.py                    # Auto-loads ml_service/weights/CBM_ByteMed_finetuned.pth
+   ```
+
+3. **Setup Backend (Port 5000):**
    ```bash
    cd backend
    npm install
    npm run seed   # Seeds demo accounts, queries, and verified doctors
-   npm run dev    # Starts backend server on http://localhost:5000
+   npm start      # Starts backend server on http://localhost:5000
    ```
 
-3. **Setup Frontend:**
+4. **Setup Frontend (Port 5173):**
    ```bash
    cd ../frontend
    npm install

@@ -1508,6 +1508,11 @@ const PatientDashboard = () => {
                                           {file.visionCategory}
                                         </span>
                                       )}
+                                      {file.visionProvider === 'bharatderm-swin-cbm' && !file.analyzing && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                          Swin-CBM Real ML
+                                        </span>
+                                      )}
                                     </div>
                                     {file.analyzing ? (
                                       <p className="text-[11px] text-teal-700 flex items-center gap-1.5 font-medium">
@@ -1515,7 +1520,7 @@ const PatientDashboard = () => {
                                         Running AI visual triage...
                                       </p>
                                     ) : file.aiObservation ? (
-                                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-3">
                                         {file.aiObservation}
                                       </p>
                                     ) : null}

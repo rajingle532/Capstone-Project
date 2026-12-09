@@ -13,8 +13,51 @@ import api from '../../api';
 const HISTORY_STORAGE_KEY = 'bytemed_skin_assessments_v1';
 const ML_API_URL = import.meta.env.VITE_ML_API_URL || 'http://localhost:8000';
 
+function getAuthToken(): string | null {
+  try {
+    return sessionStorage.getItem('token') || localStorage.getItem('token');
+  } catch {
+    return null;
+  }
+}
+
+function buildRealMlAssessment(
+  mlData: any,
+  imageFile: File,
+  imageDataUrl: string,
+  patientInfo: PatientInformation
+): AssessmentResult {
+  const realResult: AssessmentResult = {
+    id: `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`,
+    createdAt: new Date().toISOString(),
+    imageUrl: imageDataUrl,
+    imageName: imageFile.name,
+    patientInfo,
+    status: mlData.status || 'Completed',
+    isDemoData: false,
+    analysisSource: 'REAL_ML',
+    modelName: mlData.modelName || 'Swin-CBM',
+    topConcepts: mlData.topConcepts || [],
+    isEmergencyOverride: Boolean(mlData.isEmergencyOverride),
+    emergencyReasons: Array.isArray(mlData.emergencyReasons) ? mlData.emergencyReasons : [],
+    imageQuality: mlData.imageQuality || 'Good',
+    reliabilityStatus: mlData.reliabilityStatus || 'Real AI Vision Assessment (Swin-CBM)',
+    uncertaintyWarning: mlData.uncertaintyWarning || undefined,
+    possibleConditions: Array.isArray(mlData.possibleConditions) ? mlData.possibleConditions : [],
+    abnormalities: Array.isArray(mlData.abnormalities) ? mlData.abnormalities : [],
+    recommendedNextSteps: Array.isArray(mlData.recommendedNextSteps) ? mlData.recommendedNextSteps : [],
+    disclaimer: mlData.disclaimer,
+  };
+
+  saveAssessmentToHistory(realResult);
+  if (getAuthToken()) {
+    api.post('/skin-assessments', realResult).catch(() => {});
+  }
+  return realResult;
+}
+
 /**
- * Queries FastAPI PyTorch Swin-CBM microservice health
+ * Queries FastAPI PyTorch Swin-CBM microservice health directly, with Node backend proxy fallback.
  */
 export async function checkMlServiceHealth(): Promise<{ online: boolean; modelCheckpoint?: string; device?: string }> {
   try {
@@ -22,10 +65,23 @@ export async function checkMlServiceHealth(): Promise<{ online: boolean; modelCh
     const timer = setTimeout(() => controller.abort(), 1800);
     const res = await fetch(`${ML_API_URL}/health`, { signal: controller.signal });
     clearTimeout(timer);
-    if (!res.ok) return { online: false };
-    const data = await res.json();
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.status === 'ONLINE') {
+        return {
+          online: true,
+          modelCheckpoint: data?.modelCheckpoint,
+          device: data?.device,
+        };
+      }
+    }
+  } catch {
+    // Fall through to Node backend ML health proxy
+  }
+  try {
+    const { data } = await api.get('/ai/ml-health', { timeout: 2500 });
     return {
-      online: data?.status === 'ONLINE',
+      online: Boolean(data?.online || data?.status === 'ONLINE'),
       modelCheckpoint: data?.modelCheckpoint,
       device: data?.device,
     };
@@ -80,8 +136,9 @@ export async function runDemoSkinAssessment({
   await delayWithAbort(350, signal);
 
   onStageChange?.(1);
-  // Attempt real PyTorch Swin-CBM FastAPI inference unless user explicitly forces demo inconclusive check
+  // Attempt real PyTorch Swin-CBM inference (direct FastAPI first, then Node backend proxy) unless Demo inconclusive forced
   if (demoMode !== 'inconclusive') {
+    let mlData: any = null;
     try {
       const formData = new FormData();
       formData.append('file', imageFile);
@@ -95,43 +152,41 @@ export async function runDemoSkinAssessment({
       });
 
       if (res.ok) {
-        const mlData = await res.json();
-        onStageChange?.(3);
-        await delayWithAbort(250, signal);
-
-        const realResult: AssessmentResult = {
-          id: `BM-DERM-${Math.floor(1000 + Math.random() * 9000)}`,
-          createdAt: new Date().toISOString(),
-          imageUrl: imageDataUrl,
-          imageName: imageFile.name,
-          patientInfo,
-          status: mlData.status || 'Completed',
-          isDemoData: false,
-          analysisSource: 'REAL_ML',
-          modelName: mlData.modelName || 'Swin-CBM',
-          topConcepts: mlData.topConcepts || [],
-          isEmergencyOverride: Boolean(mlData.isEmergencyOverride),
-          emergencyReasons: Array.isArray(mlData.emergencyReasons) ? mlData.emergencyReasons : [],
-          imageQuality: mlData.imageQuality || 'Good',
-          reliabilityStatus: mlData.reliabilityStatus || 'Real AI Vision Assessment (Swin-CBM)',
-          uncertaintyWarning: mlData.uncertaintyWarning || undefined,
-          possibleConditions: Array.isArray(mlData.possibleConditions) ? mlData.possibleConditions : [],
-          abnormalities: Array.isArray(mlData.abnormalities) ? mlData.abnormalities : [],
-          recommendedNextSteps: Array.isArray(mlData.recommendedNextSteps) ? mlData.recommendedNextSteps : [],
-          disclaimer: mlData.disclaimer,
-        };
-
-        saveAssessmentToHistory(realResult);
-        if (localStorage.getItem('token')) {
-          api.post('/skin-assessments', realResult).catch(() => {});
-        }
-        return realResult;
+        mlData = await res.json();
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw err;
       }
-      // Graceful fallback to local prototype demo if FastAPI service is offline
+    }
+
+    if (!mlData && getAuthToken()) {
+      try {
+        onStageChange?.(2);
+        const { data } = await api.post(
+          '/ai/derm-assess',
+          {
+            imageBase64: imageDataUrl,
+            mimeType: imageFile.type || 'image/jpeg',
+            filename: imageFile.name,
+            patientInfo,
+          },
+          { signal }
+        );
+        if (data && data.status) {
+          mlData = data;
+        }
+      } catch (err: any) {
+        if (err?.name === 'CanceledError' || err?.name === 'AbortError') {
+          throw new DOMException('Assessment canceled by user', 'AbortError');
+        }
+      }
+    }
+
+    if (mlData) {
+      onStageChange?.(3);
+      await delayWithAbort(250, signal);
+      return buildRealMlAssessment(mlData, imageFile, imageDataUrl, patientInfo);
     }
   }
 
@@ -209,7 +264,7 @@ export async function runDemoSkinAssessment({
 
   saveAssessmentToHistory(result);
   // Persist to MongoDB when authenticated (non-blocking if offline)
-  if (localStorage.getItem('token')) {
+  if (getAuthToken()) {
     api.post('/skin-assessments', result).catch(() => {});
   }
   return result;
@@ -284,7 +339,7 @@ export async function forwardAssessmentToByteMedDoctors(params: {
 
 export async function fetchAssessmentHistoryFromServer(): Promise<AssessmentResult[]> {
   try {
-    if (!localStorage.getItem('token')) return getAssessmentHistory();
+    if (!getAuthToken()) return getAssessmentHistory();
     const { data } = await api.get<AssessmentResult[]>('/skin-assessments/me');
     if (Array.isArray(data) && data.length > 0) {
       const mergedMap = new Map<string, AssessmentResult>();

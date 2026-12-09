@@ -124,9 +124,22 @@ export const AssessmentPage: React.FC = () => {
             <div className="flex items-center space-x-2 text-xs font-bold text-[#5B2BE0] uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4" />
               <span>ByteMed Dermatology Triage</span>
-              <span className="inline-flex items-center space-x-1 text-slate-500 font-medium normal-case bg-white px-2 py-0.5 rounded-full border border-slate-200">
+              <span
+                className={`inline-flex items-center space-x-1.5 font-semibold normal-case px-2.5 py-0.5 rounded-full border ${
+                  mlHealth.online
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-white text-slate-500 border-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${mlHealth.online ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
                 <Wifi className="w-3 h-3" />
-                <span>{lang === 'hi' ? 'इंटरनेट आवश्यक' : 'Internet required'}</span>
+                <span>
+                  {mlHealth.online
+                    ? `Live ${mlHealth.modelCheckpoint || 'Swin-CBM'}${mlHealth.device ? ` (${mlHealth.device.toUpperCase()})` : ''}`
+                    : lang === 'hi'
+                    ? 'डेमो / इंटरनेट मोड'
+                    : 'Internet / Demo fallback'}
+                </span>
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">
@@ -263,7 +276,7 @@ export const AssessmentPage: React.FC = () => {
                 <span className="font-semibold text-slate-900 flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${mlHealth.online ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                   {mlHealth.online
-                    ? `Live AI Engine Ready (${mlHealth.modelCheckpoint || 'Swin-CBM'})`
+                    ? `Live AI Engine Ready (${mlHealth.modelCheckpoint || 'Swin-CBM'}${mlHealth.device ? ` • ${mlHealth.device.toUpperCase()}` : ''})`
                     : 'Offline Demo Fallback Mode (Start ml_service for live PyTorch AI)'}
                 </span>
                 <select

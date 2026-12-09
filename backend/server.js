@@ -141,11 +141,9 @@ io.on('connection', (socket) => {
         },
         { sort: { startedAt: -1 }, returnDocument: 'after' }
       );
-      if (updatedSession?._id) {
-        activeRoomChats.set(targetRoom, {
-          sessionId: updatedSession._id.toString(),
-          messages: nextHistory
-        });
+      if (updatedSession?._id && activeRoomChats.has(targetRoom)) {
+        const latestEntry = activeRoomChats.get(targetRoom);
+        latestEntry.sessionId = updatedSession._id.toString();
       }
     } catch (err) {
       console.warn('[Socket chat persist warning]:', err.message);

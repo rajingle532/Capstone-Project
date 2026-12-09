@@ -415,6 +415,51 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       `Vision Triage returned structured observation via provider=${visionRes.data?.provider} (analyzed=${visionRes.data?.analyzed})`
     );
 
+    const mlHealthRes = await request('GET', '/api/ai/ml-health');
+    assert(
+      mlHealthRes.status === 200 && typeof mlHealthRes.data?.online === 'boolean',
+      `Backend ML health proxy reports online=${mlHealthRes.data?.online} (${mlHealthRes.data?.modelCheckpoint || 'offline'})`
+    );
+
+    const unauthDermProxy = await request('POST', '/api/ai/derm-assess', { imageBase64: samplePng });
+    assert(unauthDermProxy.status === 401, 'Unauthenticated /api/ai/derm-assess proxy rejected with 401');
+
+    if (mlHealthRes.data?.online) {
+      const fs = require('fs');
+      const path = require('path');
+      const extSampleDir = path.resolve(__dirname, '../ml_service/external_datasets/isic_melanoma');
+      const sampleFiles = fs.existsSync(extSampleDir) ? fs.readdirSync(extSampleDir).filter((f) => /\.(jpg|jpeg|png)$/i.test(f)) : [];
+      if (sampleFiles.length > 0) {
+        const skinB64 = fs.readFileSync(path.join(extSampleDir, sampleFiles[0])).toString('base64');
+        const realDermProxy = await request('POST', '/api/ai/derm-assess', {
+          imageBase64: `data:image/jpeg;base64,${skinB64}`,
+          mimeType: 'image/jpeg',
+          filename: sampleFiles[0],
+          patientInfo: { location: 'Back', duration: '2 months' }
+        }, aliceToken);
+        assert(
+          realDermProxy.status === 200 &&
+          realDermProxy.data?.analysisSource === 'REAL_ML' &&
+          Array.isArray(realDermProxy.data?.possibleConditions) &&
+          realDermProxy.data.possibleConditions.length > 0,
+          `Real photo via /api/ai/derm-assess returned REAL_ML prediction (${realDermProxy.data?.modelName})`
+        );
+
+        const realVisionTriage = await request('POST', '/api/ai/vision-triage', {
+          imageBase64: `data:image/jpeg;base64,${skinB64}`,
+          mimeType: 'image/jpeg',
+          filename: sampleFiles[0],
+          contextText: 'Dark changing mole on back for 2 months'
+        }, aliceToken);
+        assert(
+          realVisionTriage.status === 200 &&
+          realVisionTriage.data?.provider === 'bharatderm-swin-cbm' &&
+          realVisionTriage.data?.analyzed === true,
+          `Real photo via /api/ai/vision-triage used local fine-tuned model (${realVisionTriage.data?.model})`
+        );
+      }
+    }
+
     const unauthSkin = await request('GET', '/api/skin-assessments/me');
     assert(unauthSkin.status === 401, 'Unauthenticated skin assessment history rejected with 401');
 

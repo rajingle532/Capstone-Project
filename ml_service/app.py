@@ -412,15 +412,17 @@ def score_conditions_multimodal(
         raw_score = max(0.01, base_vision + concept_score + meta_score)
         scored.append((prof, raw_score, base_vision, concept_score, meta_score))
 
-    total = sum(item[1] for item in scored) or 1.0
     scored.sort(key=lambda x: x[1], reverse=True)
+    top_candidates = scored[:3]
+    total = sum(item[1] for item in top_candidates) or 1.0
 
     results = []
-    for rank_idx, (prof, raw_score, base_v, c_score, m_score) in enumerate(scored[:3]):
+    for rank_idx, (prof, raw_score, base_v, c_score, m_score) in enumerate(top_candidates):
         norm_pct = round((raw_score / total) * 100)
-        if rank_idx == 0 and norm_pct >= 42:
+        top_main_conf = main_probs.get(prof["main_class"], 0.0)
+        if (rank_idx == 0 and (norm_pct >= 45 or top_main_conf >= 0.45)):
             conf_label = "High Signal"
-        elif norm_pct >= 24:
+        elif norm_pct >= 28 or top_main_conf >= 0.25:
             conf_label = "Moderate Signal"
         else:
             conf_label = "Low Signal"

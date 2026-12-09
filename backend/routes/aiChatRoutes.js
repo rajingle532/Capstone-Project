@@ -726,6 +726,81 @@ const VISION_CATEGORIES = new Set([
   'Ophthalmology',
 ]);
 
+// GET /api/ai/ml-health — Probe local fine-tuned PyTorch Swin-CBM dermatology service
+router.get('/ml-health', async (req, res) => {
+  const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+  try {
+    const mlRes = await fetch(`${mlUrl}/health`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!mlRes.ok) {
+      return res.json({ online: false, status: 'OFFLINE', mlUrl });
+    }
+    const data = await mlRes.json();
+    return res.json({
+      online: data?.status === 'ONLINE',
+      ...data,
+    });
+  } catch (err) {
+    return res.json({
+      online: false,
+      status: 'OFFLINE',
+      error: err.message,
+    });
+  }
+});
+
+// POST /api/ai/derm-assess — Authenticated backend proxy to PyTorch Swin-CBM microservice
+router.post('/derm-assess', authenticateToken, async (req, res) => {
+  try {
+    const { imageBase64, mimeType, filename = 'skin-check.jpg', patientInfo = {} } = req.body || {};
+    const rawStr = String(imageBase64 || '').trim();
+    const dataUrlMatch = rawStr.match(/^data:([^;]+);base64,(.+)$/s);
+    const cleanMime = String(mimeType || (dataUrlMatch ? dataUrlMatch[1] : 'image/jpeg'))
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const cleanB64 = (dataUrlMatch ? dataUrlMatch[2] : rawStr).replace(/\s+/g, '');
+
+    if (!cleanB64 || cleanB64.length < 32) {
+      return res.status(400).json({ error: 'Valid base64 image payload is required.' });
+    }
+    if (!cleanMime.startsWith('image/')) {
+      return res.status(400).json({ error: 'Uploaded file must be an image.' });
+    }
+
+    const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob([Buffer.from(cleanB64, 'base64')], { type: cleanMime }),
+      String(filename || 'skin-check.jpg').slice(0, 120)
+    );
+    form.append('patientInfo', JSON.stringify(patientInfo || {}));
+
+    const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (!mlRes.ok) {
+      const errText = await mlRes.text().catch(() => '');
+      return res.status(502).json({
+        error: 'ML inference service returned an error.',
+        detail: errText.slice(0, 200),
+      });
+    }
+    const mlData = await mlRes.json();
+    return res.json(mlData);
+  } catch (err) {
+    return res.status(503).json({
+      error: 'Dermatology ML microservice is offline or unreachable.',
+      detail: err.message,
+    });
+  }
+});
+
 // POST /api/ai/vision-triage — Preliminary multimodal triage note for uploaded patient photos
 router.post('/vision-triage', authenticateToken, async (req, res) => {
   try {
@@ -753,45 +828,61 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
 
     // Layer A: Fast check against dedicated BharatDerm Swin-CBM microservice when online & skin-relevant
     const isNonSkinDoc = /\b(lab|report|blood|cbc|x-ray|xray|ecg|ekg|prescription|rx|mri|ct)\b/i.test(cleanContext);
+    let mlUnclearNotice = null;
     if (!isNonSkinDoc && typeof fetch === 'function' && typeof FormData !== 'undefined' && typeof Blob !== 'undefined') {
       const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
       try {
         const form = new FormData();
         form.append('file', new Blob([Buffer.from(cleanB64, 'base64')], { type: cleanMime }), cleanFilename);
+        if (cleanContext) {
+          form.append('patientInfo', JSON.stringify({ duration: cleanContext.slice(0, 120) }));
+        }
         const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
           method: 'POST',
           body: form,
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(10000),
         });
         if (mlRes.ok) {
           const mlData = await mlRes.json();
           const topCond = Array.isArray(mlData?.possibleConditions) ? mlData.possibleConditions[0] : null;
-          const topMainProb = Number(Object.values(mlData?.mainClassProbabilities || {})[0] || 0);
-          if (
-            mlData?.status === 'Completed' &&
-            topCond &&
-            (topCond.confidenceLabel === 'High Signal' || topMainProb >= 0.55)
-          ) {
+          const topMainEntry = Object.entries(mlData?.mainClassProbabilities || {})[0];
+          const topMainName = topMainEntry?.[0] || '';
+          const topMainProb = Number(topMainEntry?.[1] || 0);
+          if (mlData?.status === 'Completed' && topCond && topMainProb >= 0.3) {
             const concepts = Array.isArray(mlData.topConcepts)
               ? mlData.topConcepts
-                  .map((c) => (typeof c === 'string' ? c : c.name || c.concept || '').replace(/^Descriptor_/, ''))
+                  .map((c) => (typeof c === 'string' ? c : c.name || c.concept || '').replace(/^(Descriptor_|Body_part_)/, ''))
                   .filter(Boolean)
                   .slice(0, 4)
                   .join(', ')
               : '';
-            const signalText = topCond.confidenceScoreText || topCond.confidenceLabel || `${Math.round(topMainProb * 100)}% score`;
+            const signalText =
+              topCond.confidenceScoreText ||
+              `${Math.round(topMainProb * 100)}% ${topMainName || 'confidence'}`;
             const condName = topCond.name || topCond.condition || 'skin finding';
-            const aiObservation = `Visual derm pre-screen suggests ${condName} (${signalText})${concepts ? `; observed features: ${concepts}` : ''}. Clinician verification required.`;
+            const aiObservation = `Swin-CBM Pre-Screen: Possible ${condName} (${signalText})${
+              concepts ? ` • Visual cues: ${concepts}` : ''
+            }. Clinician confirmation recommended.`;
             return res.json({
               aiObservation,
               predictedCategory: 'Dermatology',
               isUrgent: Boolean(mlData.isEmergencyOverride),
-              imageQuality: mlData.imageQuality || 'Adequate',
-              confidenceScore: Math.min(0.95, Math.max(0.4, topMainProb || 0.75)),
+              imageQuality: mlData.imageQuality || 'Good',
+              confidenceScore: Math.min(0.95, Math.max(0.35, topMainProb || 0.72)),
               provider: 'bharatderm-swin-cbm',
               model: mlData.modelName || 'Swin-CBM',
+              possibleConditions: mlData.possibleConditions.slice(0, 3),
+              topConcepts: mlData.topConcepts || [],
               analyzed: true,
             });
+          }
+          if (mlData?.status === 'Inconclusive' && mlData?.uncertaintyWarning) {
+            mlUnclearNotice = {
+              warning: mlData.uncertaintyWarning,
+              imageQuality: mlData.imageQuality || 'Unclear',
+              model: mlData.modelName || 'Swin-CBM',
+              topMainProb,
+            };
           }
         }
       } catch (_) {
@@ -856,7 +947,20 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
       console.warn('[Vision Triage LLM Fallback]:', err.message);
     }
 
-    // Layer C: Deterministic safe offline fallback
+    // Layer C: ML uncertainty feedback (if local model saw unclear photo) or deterministic safe offline fallback
+    if (mlUnclearNotice) {
+      return res.json({
+        aiObservation: mlUnclearNotice.warning,
+        predictedCategory: 'Dermatology',
+        isUrgent: false,
+        imageQuality: mlUnclearNotice.imageQuality,
+        confidenceScore: Number((mlUnclearNotice.topMainProb || 0.25).toFixed(2)),
+        provider: 'bharatderm-swin-cbm',
+        model: mlUnclearNotice.model,
+        analyzed: false,
+      });
+    }
+
     const localTriage = analyzeQuery({ description: cleanContext || cleanFilename });
     return res.json({
       aiObservation: 'Attached by patient for visual clinical triage (automated vision unavailable — clinician review needed).',
