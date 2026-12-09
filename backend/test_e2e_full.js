@@ -766,6 +766,20 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       `Admin Fairness Audit returns 1,051-sample Fitzpatrick & Monk Skin Tone parity report (checkpoint=${adminFairRes.data?.report?.checkpoint})`
     );
 
+    // 15. Configurable WebRTC ICE / TURN Relay Config Endpoint
+    console.log('\n15. Testing WebRTC ICE/TURN Relay Config Endpoint...');
+    const unauthIce = await request('GET', '/api/doctors/ice-config');
+    assert(unauthIce.status === 401, 'Security Guard: Unauthenticated request rejected from WebRTC ICE config (401)');
+
+    const authIce = await request('GET', '/api/doctors/ice-config', null, aliceToken);
+    assert(
+      authIce.status === 200 &&
+      Array.isArray(authIce.data?.iceServers) &&
+      authIce.data.iceServers.length >= 1 &&
+      typeof authIce.data?.turnConfigured === 'boolean',
+      `Authenticated participant retrieved WebRTC ICE config (${authIce.data?.iceServers?.length} servers, turnConfigured=${authIce.data?.turnConfigured})`
+    );
+
     console.log('\n=====================================================');
     console.log(`  Tests Completed: ${passed} PASSED, ${failed} FAILED  `);
     console.log('=====================================================');

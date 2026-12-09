@@ -54,6 +54,14 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 .\start_bytemed.ps1
 ```
 
+### Production Containerized Launch (Docker Compose)
+```bash
+# Ensure ml_service/weights/CBM_ByteMed_finetuned.pth exists locally, then:
+docker compose up -d --build
+docker compose exec backend npm run seed
+```
+Optional WebRTC TURN relay credentials (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`) and LLM keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`) can be passed cleanly via host `.env` or environment variables (see `backend/.env.example`).
+
 ### Manual Installation & Launch
 
 1. **Clone the repository:**

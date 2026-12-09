@@ -1,0 +1,12 @@
+node_modules
+*/node_modules
+frontend/dist
+.git
+.env
+backend/.env
+dataverse_files
+DataSet3-20250719T111127Z-1-001
+ml_service/external_datasets
+ml_service/weights/*.npz
+ml_service/ByteMed_Colab_Scripts_And_ExtraData.zip
+**/*.log

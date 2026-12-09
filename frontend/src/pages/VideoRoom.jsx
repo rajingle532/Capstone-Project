@@ -39,7 +39,7 @@ const QUICK_RX_SNIPPETS = [
 ];
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
-const ICE_SERVERS = {
+const DEFAULT_ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
@@ -188,6 +188,7 @@ const VideoRoom = () => {
   const localStreamRef = useRef(null);
   const remoteStreamRef = useRef(null);
   const peerRef = useRef(null);
+  const iceConfigRef = useRef(DEFAULT_ICE_CONFIG);
   const socketRef = useRef(null);
   const drawerTabRef = useRef(drawerTab);
   const userNameRef = useRef(userName);
@@ -346,7 +347,7 @@ const VideoRoom = () => {
         peerRef.current.close();
       }
       pendingCandidates = [];
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const pc = new RTCPeerConnection(iceConfigRef.current);
 
       if (stream && stream.getTracks().length > 0) {
         stream.getTracks().forEach((track) => pc.addTrack(track, stream));
@@ -423,6 +424,16 @@ const VideoRoom = () => {
       ]);
 
     const initMediaAndSocket = async () => {
+      // Hydrate configurable STUN/TURN relay settings before opening RTCPeerConnection
+      api
+        .get('/doctors/ice-config', { timeout: 2500 })
+        .then(({ data }) => {
+          if (active && Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+            iceConfigRef.current = { iceServers: data.iceServers };
+          }
+        })
+        .catch(() => {});
+
       let stream = null;
       if (navigator.mediaDevices?.getUserMedia) {
         try {
