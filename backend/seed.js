@@ -9,6 +9,7 @@ const ContributionLedger = require('./models/ContributionLedger');
 const ModerationCase = require('./models/ModerationCase');
 const AuditEvent = require('./models/AuditEvent');
 const Notification = require('./models/Notification');
+const LiveSession = require('./models/LiveSession');
 const Feedback = require('./models/Feedback');
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bytemed';
@@ -26,6 +27,7 @@ async function seed() {
       ModerationCase.deleteMany({}),
       AuditEvent.deleteMany({}),
       Notification.deleteMany({}),
+      LiveSession.deleteMany({}),
       Feedback.deleteMany({})
     ]);
 
@@ -492,6 +494,42 @@ If you notice an expanding "bullseye" central clearing, develop fever, joint pai
         link: '/leaderboard'
       }
     ]);
+
+    // Sample Completed Consultation Session with Rx Chat Notes for Patient Consultations Demo
+    const pastEnded = new Date(Date.now() - 36 * 60 * 60 * 1000);
+    const pastStarted = new Date(pastEnded.getTime() - 12 * 60 * 1000);
+    await LiveSession.create({
+      doctorId: doctorMarcus._id,
+      patientId: patientAlice._id,
+      roomUrl: `/room/${doctorMarcus._id}`,
+      status: 'COMPLETED',
+      startedAt: pastStarted,
+      endedAt: pastEnded,
+      durationSeconds: 720,
+      clinicalNotes:
+        'Evaluated mildly itchy circular erythematous plaques on right forearm. No systemic fever or secondary purulent exudate observed during video inspection.',
+      prescribedRecommendations:
+        '• Apply Terbinafine 1% antifungal cream thinly twice daily for 14 days.\n• Avoid over-the-counter steroid/combination creams.\n• Keep skin dry and launder towels separately.',
+      chatMessages: [
+        {
+          senderId: patientAlice._id.toString(),
+          senderName: patientAlice.name,
+          senderRole: 'PATIENT',
+          text: 'Doctor, please type the cream name here so I buy the exact one.',
+          messageType: 'TEXT',
+          sentAt: new Date(pastStarted.getTime() + 4 * 60 * 1000)
+        },
+        {
+          senderId: doctorMarcus._id.toString(),
+          senderName: `Dr. ${doctorMarcus.name}`,
+          senderRole: 'DOCTOR',
+          text: 'Terbinafine Hydrochloride 1% Cream — apply thin layer 2x/day for 2 weeks (1 cm beyond rash border). Avoid Betnovate/Panderm steroid creams.',
+          messageType: 'RX_NOTE',
+          sentAt: new Date(pastStarted.getTime() + 5 * 60 * 1000)
+        }
+      ],
+      feedbackSubmitted: false
+    });
 
     console.log('\n=============================================');
     console.log('  ByteMed Complete Prototype Seed Complete  ');

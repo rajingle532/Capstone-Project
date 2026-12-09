@@ -46,10 +46,25 @@ async function runEndToEndTests() {
   }
 
   try {
-    // 1. Health Check
-    console.log('1. Testing Core Health Check...');
-    const health = await request('GET', '/api/health');
-    assert(health.status === 200 && health.data?.status === 'ONLINE', 'Core API Health endpoint returns ONLINE');
+    // 1. Health Check + Security Headers
+    console.log('1. Testing Core Health Check & Security Headers...');
+    const healthRaw = await new Promise((resolve, reject) => {
+      const url = new URL('/api/health', BASE_URL);
+      const req = http.request(url, { method: 'GET' }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, data: JSON.parse(body || '{}') }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert(healthRaw.status === 200 && healthRaw.data?.status === 'ONLINE', 'Core API Health endpoint returns ONLINE');
+    assert(
+      healthRaw.headers['x-content-type-options'] === 'nosniff' &&
+      healthRaw.headers['x-frame-options'] === 'DENY' &&
+      !healthRaw.headers['x-powered-by'],
+      'Security HTTP headers active and X-Powered-By disabled'
+    );
 
     // 2. Authentication
     console.log('\n2. Testing Multi-Role Authentication...');
@@ -495,16 +510,39 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       'Patient skin assessment history returns real ML metadata and concepts cleanly'
     );
 
-    // 12. Real-Time WebRTC Room Chat & Rx Quick-Send via Socket.IO
-    console.log('\n12. Testing Live Room Socket.IO Chat, Rx Notes & History Persistence...');
+    // 12. Real-Time WebRTC Room Chat, JWT Handshake Guard & Rx History Persistence
+    console.log('\n12. Testing Live Room Socket.IO Auth, Chat, Rx Notes & History Persistence...');
     const { io: socketIoClient } = require('../frontend/node_modules/socket.io-client');
+
+    const unauthSockBlocked = await new Promise((resolve) => {
+      const badSock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+      const t = setTimeout(() => {
+        badSock.disconnect();
+        resolve(false);
+      }, 3000);
+      badSock.once('connect', () => {
+        clearTimeout(t);
+        badSock.disconnect();
+        resolve(false);
+      });
+      badSock.once('connect_error', (err) => {
+        clearTimeout(t);
+        badSock.disconnect();
+        resolve(Boolean(err?.message));
+      });
+    });
+    assert(unauthSockBlocked === true, 'Socket.IO JWT handshake guard rejects unauthenticated socket');
 
     const chatBook = await request('POST', `/api/doctors/${smithId}/book`, { patientId: aliceId }, aliceToken);
     assert(chatBook.status === 200 && chatBook.data?.roomUrl, 'Booked fresh live consultation room for real-time chat verification');
 
-    const connectRoomSocket = (joinPayload) =>
+    const connectRoomSocket = (joinPayload, token) =>
       new Promise((resolve, reject) => {
-        const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+        const sock = socketIoClient(BASE_URL, {
+          transports: ['websocket'],
+          forceNew: true,
+          auth: { token }
+        });
         const timer = setTimeout(() => {
           sock.disconnect();
           reject(new Error('Socket connection timeout'));
@@ -516,22 +554,13 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
         });
         sock.on('connect_error', (err) => {
           clearTimeout(timer);
+          sock.disconnect();
           reject(err);
         });
       });
 
-    const docSock = await connectRoomSocket({
-      roomId: smithId,
-      userId: smithId,
-      userName: 'Eleanor Smith',
-      role: 'DOCTOR'
-    });
-    const patSock = await connectRoomSocket({
-      roomId: smithId,
-      userId: aliceId,
-      userName: 'Alice Johnson',
-      role: 'PATIENT'
-    });
+    const docSock = await connectRoomSocket({ roomId: smithId }, smithToken);
+    const patSock = await connectRoomSocket({ roomId: smithId }, aliceToken);
 
     // Allow join-room callbacks to register on server
     await new Promise((r) => setTimeout(r, 150));
@@ -620,7 +649,11 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
 
     // 12c. Late/Rejoining peer receives active room-chat-history
     const rejoinHistory = await new Promise((resolve) => {
-      const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+      const sock = socketIoClient(BASE_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        auth: { token: aliceToken }
+      });
       const t = setTimeout(() => {
         sock.disconnect();
         resolve(null);
@@ -631,7 +664,7 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
         resolve(payload);
       });
       sock.on('connect', () => {
-        sock.emit('join-room', { roomId: smithId, userId: aliceId, userName: 'Alice Johnson', role: 'PATIENT' });
+        sock.emit('join-room', { roomId: smithId });
       });
     });
     assert(

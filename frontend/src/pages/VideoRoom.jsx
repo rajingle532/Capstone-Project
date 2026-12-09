@@ -467,7 +467,12 @@ const VideoRoom = () => {
         localVideoRef.current.play().catch(() => {});
       }
 
-      const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
+      const socket = io(SOCKET_URL, {
+        transports: ['websocket', 'polling'],
+        auth: {
+          token: sessionStorage.getItem('token') || localStorage.getItem('token') || '',
+        },
+      });
       socketRef.current = socket;
 
       const sendOffer = async () => {

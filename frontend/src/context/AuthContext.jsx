@@ -1,5 +1,6 @@
 import React, { createContext, useState, useEffect } from 'react';
 import api from '../api';
+import { refreshSocketAuth } from '../socket';
 
 export const AuthContext = createContext();
 
@@ -72,6 +73,7 @@ export const AuthProvider = ({ children }) => {
     sessionStorage.setItem('user', serialized);
     localStorage.setItem('token', data.token);
     localStorage.setItem('user', serialized);
+    refreshSocketAuth();
     setUser(data.user);
     return data.user;
   };
@@ -88,6 +90,7 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
     }
+    refreshSocketAuth();
     setUser(null);
   };
 

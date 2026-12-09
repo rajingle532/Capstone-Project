@@ -489,7 +489,7 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
           title: '💬 Rate Your Live Consultation',
           message: `Your session with Dr. ${doctor.name} has concluded. Please provide feedback on helpfulness and communication.`,
           type: 'SESSION_FEEDBACK_REQUIRED',
-          link: '/patient'
+          link: '/patient/consultations'
         });
       }
     }

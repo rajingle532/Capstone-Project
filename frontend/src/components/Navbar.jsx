@@ -7,7 +7,7 @@ import { getSocket } from '../socket';
 import {
   LogOut, ShieldCheck, User, HeartPulse, Trophy, LayoutDashboard,
   ChevronDown, Stethoscope, UserCheck, Clock,
-  Sparkles, ScanLine, History, BookOpen, Bell, Check
+  Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck
 } from 'lucide-react';
 import RankBadge, { parseRankLevel } from './ui/RankBadge';
 
@@ -204,6 +204,7 @@ const Navbar = () => {
   const isLeaderboard = location.pathname === '/leaderboard';
   const isSkinCheck = location.pathname === '/patient/skin-assessment';
   const isReports = location.pathname === '/patient/assessments';
+  const isConsultations = location.pathname === '/patient/consultations';
   const isSkinHealth = location.pathname.startsWith('/patient/skin-health');
   const isPortal =
     location.pathname === '/' ||
@@ -304,6 +305,17 @@ const Navbar = () => {
                     >
                       <History className="w-3.5 h-3.5 shrink-0" />
                       <span className="hidden md:inline">My Reports</span>
+                    </Link>
+
+                    <Link
+                      to="/patient/consultations"
+                      className={`text-xs font-semibold px-3 py-2 rounded-xl transition-all duration-200 flex items-center space-x-1.5 whitespace-nowrap ${isConsultations
+                          ? 'bg-[#EDE9FE] border border-[#C4B5FD] text-[#5B2BE0] shadow-xs'
+                          : 'text-slate-600 hover:text-[#5B2BE0] hover:bg-slate-100 border border-transparent'
+                        }`}
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden md:inline">Rx History</span>
                     </Link>
 
                     <Link

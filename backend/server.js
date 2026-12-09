@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
@@ -17,6 +18,10 @@ const aiChatRoutes = require('./routes/aiChatRoutes');
 const { startReservationWorker } = require('./services/reservationWorker');
 const realtimeBus = require('./services/realtimeBus');
 const LiveSession = require('./models/LiveSession');
+const User = require('./models/User');
+const { securityHeaders, createRateLimiter } = require('./middleware/security');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'bytemed_secret_key';
 
 const corsOrigin = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
@@ -32,22 +37,60 @@ const io = new Server(server, {
 });
 realtimeBus.init(io);
 
+app.disable('x-powered-by');
+app.use(securityHeaders);
 app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
+const authRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 80,
+  message: 'Too many authentication attempts. Please wait a few minutes and try again.',
+});
+const aiRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 120,
+  message: 'AI rate limit reached. Please wait briefly before sending more requests.',
+});
+
 // Active room in-memory chat cache (scoped to current call; cleared on session-ended)
 const activeRoomChats = new Map();
 
+// Authenticate every Socket.IO handshake using signed JWT before joining rooms or sending Rx notes
+io.use(async (socket, next) => {
+  try {
+    const rawAuth = socket.handshake.auth?.token || socket.handshake.headers?.authorization || '';
+    const token = String(rawAuth).replace(/^Bearer\s+/i, '').trim();
+    if (!token) {
+      return next(new Error('Authentication required for real-time consultation channel.'));
+    }
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const user = await User.findById(decoded.id).select('_id role name accountState');
+    if (!user || user.accountState === 'SUSPENDED') {
+      return next(new Error('Invalid or suspended user session.'));
+    }
+    socket.data.verifiedUserId = user._id.toString();
+    socket.data.verifiedRole = user.role;
+    socket.data.verifiedName = user.name;
+    return next();
+  } catch {
+    return next(new Error('Invalid or expired real-time session token.'));
+  }
+});
+
 // Real-time WebRTC Signaling & Clinical Sync (Doc 1: Sec 10, Doc 2: Sec 6)
 io.on('connection', (socket) => {
-  socket.on('register-user', ({ userId, role }) => {
-    if (userId) socket.join(`user:${userId}`);
-    if (role) socket.join(`role:${role}`);
+  socket.on('register-user', () => {
+    if (socket.data.verifiedUserId) socket.join(`user:${socket.data.verifiedUserId}`);
+    if (socket.data.verifiedRole) socket.join(`role:${socket.data.verifiedRole}`);
   });
 
-  socket.on('join-room', async ({ roomId, userId, userName, role }) => {
+  socket.on('join-room', async ({ roomId }) => {
     if (!roomId) return;
+    const userId = socket.data.verifiedUserId;
+    const role = socket.data.verifiedRole;
+    const userName = socket.data.verifiedName || 'Participant';
     socket.data.roomId = roomId;
     socket.data.userId = userId;
     socket.data.userName = userName;
@@ -59,6 +102,7 @@ io.on('connection', (socket) => {
     try {
       const activeSession = await LiveSession.findOne({
         doctorId: roomId,
+     
         status: { $in: ['RESERVED', 'CONNECTING', 'IN_SESSION'] }
       })
         .sort({ startedAt: -1 })
@@ -99,15 +143,19 @@ io.on('connection', (socket) => {
     if (!targetRoom || !rawText) return;
 
     const cleanText = rawText.slice(0, 1200);
-    const senderRole = socket.data.role || data?.senderRole || 'PATIENT';
+    const senderRole = socket.data.verifiedRole || socket.data.role || 'PATIENT';
     const messageType =
       data?.messageType === 'RX_NOTE' && senderRole === 'DOCTOR' ? 'RX_NOTE' : 'TEXT';
+    const baseName = socket.data.verifiedName || socket.data.userName || 'Participant';
+    const displaySenderName = senderRole === 'DOCTOR' && !/^Dr\./i.test(baseName)
+      ? `Dr. ${baseName}`
+      : baseName;
 
     const msgPayload = {
       id: data?.clientId || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       roomId: targetRoom,
-      senderId: String(socket.data.userId || data?.senderId || socket.id),
-      senderName: String(socket.data.userName || data?.senderName || 'Participant').slice(0, 80),
+      senderId: String(socket.data.verifiedUserId || socket.data.userId || socket.id),
+      senderName: String(displaySenderName).slice(0, 80),
       senderRole,
       text: cleanText,
       messageType,
@@ -206,7 +254,7 @@ io.on('connection', (socket) => {
 });
 
 // API Routes
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', authRateLimiter, authRoutes);
 app.use('/api/queries', queryRoutes);
 app.use('/api/responses', responseRoutes);
 app.use('/api/doctors', doctorRoutes);
@@ -214,7 +262,7 @@ app.use('/api/reputation', reputationRoutes);
 app.use('/api/moderation', moderationRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/skin-assessments', skinAssessmentRoutes);
-app.use('/api/ai', aiChatRoutes);
+app.use('/api/ai', aiRateLimiter, aiChatRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
