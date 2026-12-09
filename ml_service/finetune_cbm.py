@@ -1,9 +1,12 @@
 import argparse
 import os
 import sys
+import time
 import numpy as np
 import pandas as pd
-from PIL import Image
+from PIL import Image, ImageFile
+
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -82,31 +85,104 @@ class HybridDermDataset(Dataset):
         return x, concepts_vec, has_gt_concepts, main_y, sub_y
 
 
+class TeacherFrameDataset(Dataset):
+    def __init__(self, records: list, transform):
+        self.records = records
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.records)
+
+    def __getitem__(self, idx):
+        try:
+            with Image.open(self.records[idx]["path"]) as im:
+                return self.transform(im.convert("RGB"))
+        except Exception:
+            return torch.zeros((3, 512, 512), dtype=torch.float32)
+
+
 def build_teacher_concepts_for_ds3(
     ds3_records: list,
     teacher_concept_model: nn.Module,
     device: torch.device,
     transform,
-    batch_size: int = 16,
+    batch_size: int = 32,
+    num_workers: int = 0,
+    teacher_cache: str = "",
+    base_ckpt_tag: str = "",
 ):
-    """Generates frozen teacher soft concept probabilities for DataSet3 frames to avoid concept forgetting."""
-    teacher_concept_model.eval()
+    """Generates frozen teacher soft concept probabilities for supplementary frames with optional cache."""
+    if not ds3_records:
+        return np.zeros((0, 96), dtype=np.float32)
+
+    if teacher_cache and os.path.exists(teacher_cache):
+        try:
+            cached = np.load(teacher_cache, allow_pickle=False)
+            if int(cached["num_records"]) == len(ds3_records) and str(cached["base_ckpt"]) == str(base_ckpt_tag):
+                print(f"[Teacher Cache] Loaded cached concept targets from {teacher_cache} ({len(ds3_records)} frames).", flush=True)
+                return cached["probs"].astype(np.float32)
+        except Exception as exc:
+            print(f"[Teacher Cache] Ignoring stale cache ({exc}); regenerating...", flush=True)
+
+    partial_cache = f"{teacher_cache}.part.npz" if teacher_cache else ""
     probs_out = []
+    start_idx = 0
+    if partial_cache and os.path.exists(partial_cache):
+        try:
+            part = np.load(partial_cache, allow_pickle=False)
+            if int(part["num_records"]) == len(ds3_records) and str(part["base_ckpt"]) == str(base_ckpt_tag):
+                prev_probs = part["probs"].astype(np.float32)
+                if 0 < prev_probs.shape[0] < len(ds3_records):
+                    probs_out.append(prev_probs)
+                    start_idx = int(prev_probs.shape[0])
+                    print(f"[Teacher Cache] Resuming partial targets from {start_idx}/{len(ds3_records)} frames...", flush=True)
+        except Exception:
+            start_idx = 0
+
+    teacher_concept_model.eval()
+    rem_records = ds3_records[start_idx:]
+    ds = TeacherFrameDataset(rem_records, transform)
+    loader = DataLoader(
+        ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=(device.type == "cuda"),
+    )
     use_amp = device.type == "cuda"
+    processed = start_idx
+    last_flush = start_idx
+    t0 = time.time()
     with torch.no_grad():
-        for i in range(0, len(ds3_records), batch_size):
-            batch_recs = ds3_records[i : i + batch_size]
-            imgs = []
-            for r in batch_recs:
-                with Image.open(r["path"]) as im:
-                    imgs.append(transform(im.convert("RGB")))
-            batch_t = torch.stack(imgs).to(device)
+        for batch_t in loader:
+            batch_t = batch_t.to(device, non_blocking=True)
             with torch.amp.autocast("cuda", enabled=use_amp):
                 c_probs, _ = teacher_concept_model(batch_t)
             probs_out.append(c_probs.cpu().numpy())
-    if not probs_out:
-        return np.zeros((0, 96), dtype=np.float32)
-    return np.concatenate(probs_out, axis=0)
+            processed += batch_t.size(0)
+            if processed % 1000 < batch_size or processed == len(ds3_records):
+                print(f"  [Teacher Targets] {processed}/{len(ds3_records)} frames ({time.time() - t0:.1f}s)", flush=True)
+            if partial_cache and (processed - last_flush >= 500) and processed < len(ds3_records):
+                try:
+                    os.makedirs(os.path.dirname(os.path.abspath(partial_cache)), exist_ok=True)
+                    snap = np.concatenate(probs_out, axis=0)
+                    np.savez(partial_cache, probs=snap, num_records=len(ds3_records), base_ckpt=str(base_ckpt_tag))
+                    last_flush = processed
+                    print(f"  [Teacher Cache] Saved intermediate snapshot at {processed}/{len(ds3_records)}", flush=True)
+                except Exception:
+                    pass
+
+    out = np.concatenate(probs_out, axis=0) if probs_out else np.zeros((0, 96), dtype=np.float32)
+    if teacher_cache:
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(teacher_cache)), exist_ok=True)
+            np.savez_compressed(teacher_cache, probs=out, num_records=len(ds3_records), base_ckpt=str(base_ckpt_tag))
+            print(f"[Teacher Cache] Saved concept targets to {teacher_cache}", flush=True)
+            if partial_cache and os.path.exists(partial_cache):
+                os.remove(partial_cache)
+        except Exception as exc:
+            print(f"  Warning: could not save teacher cache: {exc}", flush=True)
+    return out
 
 
 def fit_temperature(val_logits: torch.Tensor, val_targets: torch.Tensor) -> float:
@@ -128,15 +204,30 @@ def run_finetune(args):
     torch.manual_seed(42)
     np.random.seed(42)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[ByteMed Finetune] Device: {device} | Base checkpoint: {args.base_checkpoint}")
+    print(f"[ByteMed Finetune] Device: {device} | Base checkpoint: {args.base_checkpoint}", flush=True)
+    if device.type != "cuda" and not args.allow_cpu:
+        print(
+            "[ByteMed Finetune ERROR] No CUDA GPU detected! Running Swin-Base 512x512 on CPU takes many hours and times out.\n"
+            "Fix: In Colab -> Runtime -> Change runtime type -> T4 GPU (or use ByteMed_Kaggle_Finetune.ipynb on Kaggle GPU P100/T4).\n"
+            "Pass --allow-cpu only if you intentionally want a small CPU test.",
+            flush=True,
+        )
+        sys.exit(2)
+    workers = args.num_workers if args.num_workers >= 0 else (0 if os.name == "nt" else 2)
+    teacher_bs = args.teacher_batch_size
     if device.type == "cuda":
         vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-        print(f"[ByteMed Finetune] GPU: {torch.cuda.get_device_name(0)} ({vram_gb:.2f} GB VRAM)")
-        if vram_gb < 6.0 and args.batch_size > 2:
-            scale = max(1, args.batch_size // 2)
-            args.batch_size = 2
-            args.grad_accum = args.grad_accum * scale
-            print(f"[ByteMed Finetune] Auto-tuned for <=6GB GPU: batch_size={args.batch_size}, grad_accum={args.grad_accum}")
+        print(f"[ByteMed Finetune] GPU: {torch.cuda.get_device_name(0)} ({vram_gb:.2f} GB VRAM) | workers={workers}", flush=True)
+        if vram_gb < 6.0:
+            if args.batch_size > 4:
+                scale = max(1, args.batch_size // 4)
+                args.batch_size = 4
+                args.grad_accum = args.grad_accum * scale
+            if teacher_bs <= 0:
+                teacher_bs = 12
+            print(f"[ByteMed Finetune] Auto-tuned for <=6GB GPU: batch_size={args.batch_size}, grad_accum={args.grad_accum}, teacher_batch={teacher_bs}", flush=True)
+    if teacher_bs <= 0:
+        teacher_bs = 32 if device.type == "cuda" else 16
 
     main_classes, sub_classes, concept_cols = load_schema_from_metadata()
     main_to_idx = {c: i for i, c in enumerate(main_classes)}
@@ -215,6 +306,10 @@ def run_finetune(args):
             concept_model,
             device,
             get_val_transform(),
+            batch_size=teacher_bs,
+            num_workers=workers,
+            teacher_cache=args.teacher_cache,
+            base_ckpt_tag=os.path.basename(args.base_checkpoint),
         )
         group_counts = pd.Series(groups).value_counts().to_dict()
 
@@ -225,12 +320,37 @@ def run_finetune(args):
             r["group_weight"] = 1.0 / np.sqrt(max(1, group_counts[r["video_group"]]))
             train_samples.append(r)
 
+        ext_val_records = []
         for i in va_idx:
             r = dict(unlabeled_concept_records[i])
             r["concepts"] = teacher_concepts[i]
             r["source"] = "external"
             r["group_weight"] = 1.0
-            val_samples.append(r)
+            ext_val_records.append(r)
+
+        if args.max_val_ext > 0 and len(ext_val_records) > args.max_val_ext:
+            # Deterministic balanced subsample across subclasses for fast local validation epochs
+            by_sub = {}
+            for r in ext_val_records:
+                by_sub.setdefault(r["sub_class"], []).append(r)
+            sampled_ext_val = []
+            sub_keys = sorted(by_sub.keys())
+            idx_pos = {k: 0 for k in sub_keys}
+            while len(sampled_ext_val) < args.max_val_ext:
+                progressed = False
+                for k in sub_keys:
+                    if idx_pos[k] < len(by_sub[k]):
+                        sampled_ext_val.append(by_sub[k][idx_pos[k]])
+                        idx_pos[k] += 1
+                        progressed = True
+                        if len(sampled_ext_val) >= args.max_val_ext:
+                            break
+                if not progressed:
+                    break
+            print(f"[ByteMed Finetune] Balanced external val subset: {len(sampled_ext_val)}/{len(ext_val_records)} frames (+ {len(val_samples)} DermaCon val).", flush=True)
+            val_samples.extend(sampled_ext_val)
+        else:
+            val_samples.extend(ext_val_records)
 
     # Smoothed inverse-sqrt class weights (protects rare 40-img Neoplasms without wild oversampling)
     sub_series = pd.Series([s["sub_class"] for s in train_samples])
@@ -249,8 +369,14 @@ def run_finetune(args):
     train_ds = HybridDermDataset(train_samples, store, concept_cols, main_to_idx, sub_to_idx, get_train_transform())
     val_ds = HybridDermDataset(val_samples, store, concept_cols, main_to_idx, sub_to_idx, get_val_transform())
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, sampler=sampler, num_workers=0)
-    val_loader = DataLoader(val_ds, batch_size=max(args.batch_size, 8), shuffle=False, num_workers=0)
+    loader_kwargs = {
+        "num_workers": workers,
+        "pin_memory": (device.type == "cuda"),
+        "persistent_workers": (workers > 0),
+    }
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, sampler=sampler, **loader_kwargs)
+    val_bs = max(args.batch_size, 8) if (device.type != "cuda" or torch.cuda.get_device_properties(0).total_memory >= 6 * (1024 ** 3)) else 8
+    val_loader = DataLoader(val_ds, batch_size=val_bs, shuffle=False, **loader_kwargs)
 
     criterion_main = FocalLoss(gamma=2.0, label_smoothing=0.05)
     criterion_sub = FocalLoss(gamma=2.0, label_smoothing=0.05)
@@ -261,39 +387,89 @@ def run_finetune(args):
     best_state = None
     best_temp = 1.0
     no_improve_epochs = 0
+    start_epoch = 1
+    resume_path = f"{args.output}.resume.pth"
+    resumed_ckpt = None
 
     total_epochs = args.stage1_epochs + args.stage2_epochs
 
-    for epoch in range(1, total_epochs + 1):
-        in_stage2 = epoch > args.stage1_epochs
-        if epoch == 1:
-            # Stage 1: Freeze Swin backbone completely; train fc + classification heads with weight decay regularization
+    def configure_stage(is_stage2: bool):
+        if not is_stage2:
             for p in concept_model.backbone.parameters():
                 p.requires_grad = False
-            optimizer = torch.optim.AdamW(
+            opt = torch.optim.AdamW(
                 list(concept_model.fc.parameters()) + list(label_model.parameters()) + list(sublabel_model.parameters()),
                 lr=3e-4,
                 weight_decay=2e-2,
             )
-            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.stage1_epochs))
+            sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.stage1_epochs))
+            return opt, sched
+        if device.type == "cuda" and hasattr(concept_model.backbone, "set_grad_checkpointing"):
+            concept_model.backbone.set_grad_checkpointing(True)
+        for name, p in concept_model.backbone.named_parameters():
+            p.requires_grad = name.startswith("layers.3") or name.startswith("norm")
+        opt = torch.optim.AdamW(
+            [
+                {"params": [p for p in concept_model.backbone.parameters() if p.requires_grad], "lr": 1e-5},
+                {"params": list(concept_model.fc.parameters()) + list(label_model.parameters()) + list(sublabel_model.parameters()), "lr": 8e-5},
+            ],
+            weight_decay=5e-2,
+        )
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, args.stage2_epochs))
+        return opt, sched
+
+    if args.resume and os.path.exists(resume_path):
+        try:
+            resumed_ckpt = torch.load(resume_path, map_location=device, weights_only=False)
+            last_ep = int(resumed_ckpt.get("epoch", 0))
+            if (
+                int(resumed_ckpt.get("stage1_epochs", -1)) == args.stage1_epochs
+                and int(resumed_ckpt.get("stage2_epochs", -1)) == args.stage2_epochs
+            ):
+                concept_model.load_state_dict(resumed_ckpt["concept_model"])
+                label_model.load_state_dict(resumed_ckpt["label_model"])
+                if "sublabel_model" in resumed_ckpt:
+                    sublabel_model.load_state_dict(resumed_ckpt["sublabel_model"])
+                best_val_score = float(resumed_ckpt.get("best_val_score", -1.0))
+                best_temp = float(resumed_ckpt.get("best_temp", 1.0))
+                no_improve_epochs = int(resumed_ckpt.get("no_improve_epochs", 0))
+                if os.path.exists(args.output):
+                    best_state = torch.load(args.output, map_location="cpu", weights_only=False)
+                start_epoch = last_ep + 1
+                print(f"[ByteMed Resume] Resuming from epoch {start_epoch}/{total_epochs} (best_val_score={best_val_score:.4f})", flush=True)
+            else:
+                print("[ByteMed Resume] Schedule changed; starting fresh epochs.", flush=True)
+                resumed_ckpt = None
+        except Exception as exc:
+            print(f"[ByteMed Resume] Could not load {resume_path} ({exc}); starting fresh.", flush=True)
+            resumed_ckpt = None
+
+    if start_epoch > total_epochs:
+        print(f"Training already finished through epoch {total_epochs}! Best checkpoint: {args.output}", flush=True)
+        return
+
+    optimizer = None
+    scheduler = None
+
+    for epoch in range(start_epoch, total_epochs + 1):
+        in_stage2 = epoch > args.stage1_epochs
+        if epoch == 1 or (resumed_ckpt is not None and optimizer is None and not in_stage2):
+            optimizer, scheduler = configure_stage(False)
+            if resumed_ckpt is not None and "optimizer" in resumed_ckpt:
+                optimizer.load_state_dict(resumed_ckpt["optimizer"])
+                scheduler.load_state_dict(resumed_ckpt["scheduler"])
+                if "scaler" in resumed_ckpt and scaler.is_enabled():
+                    scaler.load_state_dict(resumed_ckpt["scaler"])
+                resumed_ckpt = None
             print("\n=== Stage 1: Backbone Frozen — Anti-Overfit Head Re-Alignment ===")
-        elif epoch == args.stage1_epochs + 1:
-            # Stage 2: Unfreeze last Swin stage (layers.3 + norm) with higher weight decay & stochastic depth
-            if device.type == "cuda" and hasattr(concept_model.backbone, "set_grad_checkpointing"):
-                concept_model.backbone.set_grad_checkpointing(True)
-            for name, p in concept_model.backbone.named_parameters():
-                if name.startswith("layers.3") or name.startswith("norm"):
-                    p.requires_grad = True
-                else:
-                    p.requires_grad = False
-            optimizer = torch.optim.AdamW(
-                [
-                    {"params": [p for p in concept_model.backbone.parameters() if p.requires_grad], "lr": 1e-5},
-                    {"params": list(concept_model.fc.parameters()) + list(label_model.parameters()) + list(sublabel_model.parameters()), "lr": 8e-5},
-                ],
-                weight_decay=5e-2,
-            )
-            scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.stage2_epochs))
+        elif epoch == args.stage1_epochs + 1 or (resumed_ckpt is not None and optimizer is None and in_stage2):
+            optimizer, scheduler = configure_stage(True)
+            if resumed_ckpt is not None and "optimizer" in resumed_ckpt and epoch > args.stage1_epochs + 1:
+                optimizer.load_state_dict(resumed_ckpt["optimizer"])
+                scheduler.load_state_dict(resumed_ckpt["scheduler"])
+                if "scaler" in resumed_ckpt and scaler.is_enabled():
+                    scaler.load_state_dict(resumed_ckpt["scaler"])
+            resumed_ckpt = None
             print("\n=== Stage 2: Unfreezing Last Swin Stage (MixUp + Weight Decay 0.05 + Early Stopping) ===")
 
         concept_model.train()
@@ -305,12 +481,14 @@ def run_finetune(args):
         train_preds_list, train_targets_list = [], []
         steps_done = 0
         did_opt_step = False
+        epoch_t0 = time.time()
+        total_steps = args.max_batches if args.max_batches > 0 else len(train_loader)
         for step, (imgs, c_targets, has_gt, main_y, sub_y) in enumerate(train_loader):
-            imgs = imgs.to(device)
-            c_targets = c_targets.to(device)
-            has_gt = has_gt.to(device).unsqueeze(1)
-            main_y = main_y.to(device)
-            sub_y = sub_y.to(device)
+            imgs = imgs.to(device, non_blocking=True)
+            c_targets = c_targets.to(device, non_blocking=True)
+            has_gt = has_gt.to(device, non_blocking=True).unsqueeze(1)
+            main_y = main_y.to(device, non_blocking=True)
+            sub_y = sub_y.to(device, non_blocking=True)
 
             # Anti-Overfitting Stage-2 Input MixUp (alpha=0.2) prevents memorizing individual frames
             use_mixup = in_stage2 and imgs.size(0) > 1 and args.mixup_alpha > 0 and np.random.rand() < 0.5
@@ -355,10 +533,20 @@ def run_finetune(args):
                     list(concept_model.parameters()) + list(label_model.parameters()) + list(sublabel_model.parameters()),
                     max_norm=1.0,
                 )
+                scale_before = scaler.get_scale() if scaler.is_enabled() else 1.0
                 scaler.step(optimizer)
                 scaler.update()
+                scale_after = scaler.get_scale() if scaler.is_enabled() else 1.0
                 optimizer.zero_grad()
-                did_opt_step = True
+                if not scaler.is_enabled() or scale_after >= scale_before:
+                    did_opt_step = True
+
+            if (step + 1) % 100 == 0 or (step + 1) == total_steps:
+                elapsed = time.time() - epoch_t0
+                print(
+                    f"  [Epoch {epoch}/{total_epochs} | {'S2' if in_stage2 else 'S1'}] Step {step + 1}/{total_steps} | Loss: {running_loss / max(1, steps_done):.4f} | {elapsed:.0f}s",
+                    flush=True,
+                )
 
             if args.max_batches and (step + 1) >= args.max_batches:
                 break
@@ -439,9 +627,33 @@ def run_finetune(args):
                     print(f"  Warning: backup save failed: {exc}", flush=True)
         else:
             no_improve_epochs += 1
-            if in_stage2 and no_improve_epochs >= args.patience:
-                print(f"Early stopping triggered after {args.patience} epochs without validation improvement (prevents overfitting).")
-                break
+
+        # Always save crash-safe epoch resume state
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(resume_path)), exist_ok=True)
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "stage1_epochs": args.stage1_epochs,
+                    "stage2_epochs": args.stage2_epochs,
+                    "concept_model": {k: v.cpu() for k, v in concept_model.state_dict().items()},
+                    "label_model": {k: v.cpu() for k, v in label_model.state_dict().items()},
+                    "sublabel_model": {k: v.cpu() for k, v in sublabel_model.state_dict().items()},
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "scaler": scaler.state_dict() if scaler.is_enabled() else None,
+                    "best_val_score": best_val_score,
+                    "best_temp": best_temp,
+                    "no_improve_epochs": no_improve_epochs,
+                },
+                resume_path,
+            )
+        except Exception as exc:
+            print(f"  Warning: resume snapshot save failed: {exc}", flush=True)
+
+        if in_stage2 and no_improve_epochs >= args.patience:
+            print(f"Early stopping triggered after {args.patience} epochs without validation improvement (prevents overfitting).")
+            break
 
     if best_state is not None:
         print(f"\nFinished training! Best ByteMed checkpoint saved at -> {args.output} (Temp={best_temp}, Score={best_val_score:.4f})", flush=True)
@@ -459,7 +671,13 @@ if __name__ == "__main__":
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--max-batches", type=int, default=0, help="For smoke tests only (>0 caps batches/epoch)")
     parser.add_argument("--max-samples-per-epoch", type=int, default=0)
+    parser.add_argument("--max-val-ext", type=int, default=0, help="Optional balanced cap on external/DS3 val frames per epoch (DermaCon val stays 100%)")
     parser.add_argument("--max-ds3", type=int, default=0)
     parser.add_argument("--extra-dir", default=EXTERNAL_DATA_DIR, help="Optional folder of class subfolders (ISIC/SCIN/DermNet/Healthy)")
     parser.add_argument("--backup-path", default="", help="Optional mirror save path (e.g., Google Drive output checkpoint)")
+    parser.add_argument("--teacher-cache", default="", help="Optional .npz cache path to avoid recomputing teacher targets")
+    parser.add_argument("--teacher-batch-size", type=int, default=0, help="Override frozen teacher batch size (0 = auto by VRAM)")
+    parser.add_argument("--num-workers", type=int, default=-1, help="DataLoader workers (-1 = auto: 2 on Linux, 0 on Windows)")
+    parser.add_argument("--resume", action="store_true", help="Resume from <output>.resume.pth if present")
+    parser.add_argument("--allow-cpu", action="store_true", help="Allow slow CPU fallback (disabled by default to catch dropped GPUs fast)")
     run_finetune(parser.parse_args())

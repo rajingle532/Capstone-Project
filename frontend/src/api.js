@@ -5,7 +5,7 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
+  const token = sessionStorage.getItem('token') || localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -18,8 +18,13 @@ api.interceptors.response.use(
     const reqUrl = error?.config?.url || '';
     const isAuthRoute = reqUrl.includes('/auth/login') || reqUrl.includes('/auth/register');
     if (error?.response?.status === 401 && !isAuthRoute) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      const tabToken = sessionStorage.getItem('token');
+      sessionStorage.removeItem('token');
+      sessionStorage.removeItem('user');
+      if (!tabToken || localStorage.getItem('token') === tabToken) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+      }
     }
     return Promise.reject(error);
   }

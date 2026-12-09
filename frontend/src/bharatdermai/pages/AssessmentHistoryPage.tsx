@@ -87,7 +87,7 @@ export const AssessmentHistoryPage: React.FC = () => {
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
               {lang === 'hi'
-                ? 'पिछले AI त्वचा आकलन और डाउनलोड करने योग्य डेमो रिपोर्ट्स देखें।'
+                ? 'पिछले AI त्वचा आकलन और डाउनलोड करने योग्य रिपोर्ट्स देखें।'
                 : 'Review previous preliminary AI skin assessments, download reports, or forward to ByteMed doctors.'}
             </p>
           </div>

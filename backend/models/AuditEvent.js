@@ -3,8 +3,8 @@ const mongoose = require('mongoose');
 const AuditEventSchema = new mongoose.Schema({
   actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   actorRole: { type: String, default: 'SYSTEM' },
-  action: { 
-    type: String, 
+  action: {
+    type: String,
     required: true,
     enum: [
       'USER_REGISTERED',
@@ -24,7 +24,8 @@ const AuditEventSchema = new mongoose.Schema({
       'LIVE_SESSION_DECLINED',
       'LIVE_SESSION_COMPLETED',
       'REPUTATION_RECALCULATED',
-      'MODERATION_ACTION_TAKEN'
+      'MODERATION_ACTION_TAKEN',
+      'AI_SAFETY_FLAG_TRIGGERED'
     ]
   },
   targetType: { type: String },

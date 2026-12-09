@@ -1,3 +1,4 @@
+
 import {
   AssessmentResult,
   PatientInformation,
@@ -337,19 +338,36 @@ export function saveAssessmentToHistory(assessment: AssessmentResult): void {
   }
 }
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function downloadAssessmentReport(assessment: AssessmentResult): void {
   const dateStr = new Date(assessment.createdAt).toLocaleString('en-IN');
+  const isDemo = Boolean(assessment.isDemoData);
+  const modelLabel = escapeHtml(assessment.modelName || 'ByteMed Swin-CBM AI');
+
   const conditionsHtml =
     assessment.possibleConditions.length > 0
       ? assessment.possibleConditions
-          .map(
-            (c) => `
+          .map((c) => {
+            const condIsDemo = isDemo || Boolean(c.isDemo);
+            const badgeStyle = condIsDemo
+              ? 'background:#FEF3C7;color:#92400E;'
+              : 'background:#EDE9FE;color:#5B2BE0;';
+            const badgeText = condIsDemo ? 'DEMO DATA' : modelLabel;
+            return `
           <div style="border:1px solid #E2E8F0;border-radius:10px;padding:12px;margin-bottom:10px;">
-            <div style="font-weight:700;color:#1E1050;font-size:15px;">${c.name} <span style="background:#FEF3C7;color:#92400E;font-size:11px;padding:2px 8px;border-radius:99px;margin-left:6px;">DEMO DATA</span></div>
-            <p style="margin:6px 0;color:#1E293B;font-size:13px;">${c.shortExplanation}</p>
-            <div style="font-size:12px;color:#64748B;"><strong>Not a confirmed diagnosis.</strong> ${c.confidenceScoreText || ''}</div>
-          </div>`
-          )
+            <div style="font-weight:700;color:#1E1050;font-size:15px;">${escapeHtml(c.name)} <span style="${badgeStyle}font-size:11px;padding:2px 8px;border-radius:99px;margin-left:6px;">${badgeText}</span></div>
+            <p style="margin:6px 0;color:#1E293B;font-size:13px;">${escapeHtml(c.shortExplanation)}</p>
+            <div style="font-size:12px;color:#64748B;"><strong>Not a confirmed diagnosis.</strong> ${escapeHtml(c.confidenceScoreText || '')}</div>
+          </div>`;
+          })
           .join('')
       : '<p style="color:#64748B;font-size:13px;">No preliminary condition matches generated (Inconclusive or Emergency Override).</p>';
 
@@ -357,55 +375,81 @@ export function downloadAssessmentReport(assessment: AssessmentResult): void {
     .map(
       (a) => `
       <tr>
-        <td style="padding:8px;border-bottom:1px solid #E2E8F0;font-weight:600;color:#1E1050;">${a.name}</td>
-        <td style="padding:8px;border-bottom:1px solid #E2E8F0;color:#5B2BE0;font-weight:600;">${a.status}</td>
-        <td style="padding:8px;border-bottom:1px solid #E2E8F0;color:#475569;">${a.explanation}</td>
+        <td style="padding:8px;border-bottom:1px solid #E2E8F0;font-weight:600;color:#1E1050;">${escapeHtml(a.name)}</td>
+        <td style="padding:8px;border-bottom:1px solid #E2E8F0;color:#5B2BE0;font-weight:600;">${escapeHtml(a.status)}</td>
+        <td style="padding:8px;border-bottom:1px solid #E2E8F0;color:#475569;">${escapeHtml(a.explanation)}</td>
       </tr>`
     )
     .join('');
+
+  const topConceptsHtml =
+    !isDemo && Array.isArray(assessment.topConcepts) && assessment.topConcepts.length > 0
+      ? `<div style="margin-top:16px;">
+           <strong style="font-size:13px;color:#1E1050;">Top CBM Visual Concepts:</strong>
+           <div style="margin-top:6px;">${assessment.topConcepts
+             .map(
+               (c) =>
+                 `<span style="display:inline-block;background:#F3E8FF;color:#5B2BE0;border:1px solid #DDD6FE;border-radius:99px;padding:3px 10px;font-size:11px;font-weight:600;margin:2px 4px 2px 0;">${escapeHtml(
+                   c.name.replace('Descriptor_', '').replace('Body_part_', '')
+                 )}: ${Math.round((c.probability || 0) * 100)}%</span>`
+             )
+             .join('')}</div>
+         </div>`
+      : '';
 
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ByteMed AI Skin Assessment Report — ${assessment.id}</title>
+  <title>ByteMed AI Skin Assessment Report — ${escapeHtml(assessment.id)}</title>
 </head>
 <body style="font-family:Arial,sans-serif;background:#F8F9FE;color:#0F172A;padding:32px;max-width:820px;margin:0 auto;">
   <div style="background:#FFFFFF;border-radius:16px;padding:32px;border:1px solid #E2E8F0;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #5B2BE0;padding-bottom:16px;margin-bottom:20px;">
       <div>
         <h1 style="margin:0;color:#1E1050;font-size:24px;">ByteMed — AI Skin Assessment Report</h1>
-        <p style="margin:4px 0 0;color:#64748B;font-size:13px;">Preliminary Dermatology Support (DEMO PROTOTYPE REPORT)</p>
+        <p style="margin:4px 0 0;color:#64748B;font-size:13px;">${
+          isDemo
+            ? 'Preliminary Dermatology Support (DEMO PROTOTYPE REPORT)'
+            : `Preliminary AI Dermatology Pre-Screen (${modelLabel})`
+        }</p>
       </div>
       <div style="text-align:right;font-size:13px;color:#0F172A;">
-        <div><strong>ID:</strong> ${assessment.id}</div>
-        <div><strong>Date:</strong> ${dateStr}</div>
+        <div><strong>ID:</strong> ${escapeHtml(assessment.id)}</div>
+        <div><strong>Date:</strong> ${escapeHtml(dateStr)}</div>
       </div>
     </div>
 
     <div style="background:#FFFBEB;border:1px solid #F59E0B;border-radius:10px;padding:12px 16px;margin-bottom:20px;font-size:13px;color:#78350F;">
-      <strong>Medical Disclaimer:</strong> ${assessment.disclaimer}
+      <strong>Medical Disclaimer:</strong> ${escapeHtml(assessment.disclaimer)}
     </div>
 
     ${
       assessment.isEmergencyOverride
         ? `<div style="background:#FEF2F2;border:2px solid #E11D48;border-radius:10px;padding:14px;margin-bottom:20px;color:#9F1239;font-size:14px;">
-            <strong>URGENT CARE RECOMMENDED:</strong> Severe symptoms reported (${assessment.emergencyReasons.join(', ')}). Please seek immediate in-person medical evaluation or call 112 / 108 / 911.
+            <strong>URGENT CARE RECOMMENDED:</strong> Severe symptoms reported (${escapeHtml(
+              assessment.emergencyReasons.join(', ')
+            )}). Please seek immediate in-person medical evaluation or call 112 / 108 / 911.
            </div>`
         : ''
     }
 
     <h2 style="color:#1E1050;font-size:17px;margin-top:20px;">Patient Context (Provided)</h2>
     <p style="font-size:13px;color:#475569;">
-      <strong>Age Group:</strong> ${assessment.patientInfo.ageGroup || 'Skipped'} &nbsp;|&nbsp;
-      <strong>Location:</strong> ${assessment.patientInfo.location || 'Not specified'} &nbsp;|&nbsp;
-      <strong>Duration:</strong> ${assessment.patientInfo.duration || 'Not specified'}
+      <strong>Age Group:</strong> ${escapeHtml(assessment.patientInfo.ageGroup || 'Skipped')} &nbsp;|&nbsp;
+      <strong>Location:</strong> ${escapeHtml(assessment.patientInfo.location || 'Not specified')} &nbsp;|&nbsp;
+      <strong>Duration:</strong> ${escapeHtml(assessment.patientInfo.duration || 'Not specified')}
     </p>
 
     <h2 style="color:#1E1050;font-size:17px;margin-top:24px;">Assessment Reliability</h2>
-    <p style="font-size:13px;"><strong>Image Quality:</strong> ${assessment.imageQuality} &nbsp;|&nbsp; <strong>Status:</strong> ${assessment.reliabilityStatus}</p>
+    <p style="font-size:13px;"><strong>Image Quality:</strong> ${escapeHtml(
+      assessment.imageQuality
+    )} &nbsp;|&nbsp; <strong>Status:</strong> ${escapeHtml(assessment.reliabilityStatus)}</p>
+    ${topConceptsHtml}
 
-    <h2 style="color:#1E1050;font-size:17px;margin-top:24px;">Possible Conditions (DEMO DATA)</h2>
+    <h2 style="color:#1E1050;font-size:17px;margin-top:24px;">${
+      isDemo ? 'Possible Conditions (DEMO DATA)' : 'Possible Conditions (AI Vision Screening)'
+    }</h2>
     ${conditionsHtml}
 
     <h2 style="color:#1E1050;font-size:17px;margin-top:24px;">Visible Skin Abnormalities</h2>
@@ -424,7 +468,7 @@ export function downloadAssessmentReport(assessment: AssessmentResult): void {
 
     <h2 style="color:#1E1050;font-size:17px;margin-top:24px;">Recommended Next Steps</h2>
     <ul style="font-size:13px;color:#0F172A;line-height:1.6;">
-      ${assessment.recommendedNextSteps.map((s) => `<li>${s}</li>`).join('')}
+      ${assessment.recommendedNextSteps.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}
     </ul>
   </div>
 </body>

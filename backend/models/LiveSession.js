@@ -27,6 +27,16 @@ const LiveSessionSchema = new mongoose.Schema({
   // In-session clinical summary written by doctor
   clinicalNotes: { type: String, default: '' },
   prescribedRecommendations: { type: String, default: '' },
+
+  // Real-time in-call chat & shared Rx notes
+  chatMessages: [{
+    senderId: { type: String, required: true },
+    senderName: { type: String, default: 'Participant' },
+    senderRole: { type: String, default: 'PATIENT' },
+    text: { type: String, required: true },
+    messageType: { type: String, enum: ['TEXT', 'RX_NOTE'], default: 'TEXT' },
+    sentAt: { type: Date, default: Date.now }
+  }],
   
   // Feedback link
   feedbackSubmitted: { type: Boolean, default: false },

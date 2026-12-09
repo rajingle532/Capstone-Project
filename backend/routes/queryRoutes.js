@@ -2,7 +2,8 @@ const express = require('express');
 const Query = require('../models/Query');
 const User = require('../models/User');
 const Response = require('../models/Response');
-const { analyzeQuery, generateClinicalTitle } = require('../services/aiService');
+const { analyzeQuery, analyzeQueryEnhanced, generateClinicalTitle } = require('../services/aiService');
+const { transcribeAudioWithLLM } = require('../services/llmClient');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
 const { recordContribution } = require('../services/reputationService');
@@ -25,11 +26,69 @@ router.post('/simulate-triage', (req, res) => {
 });
 
 /**
- * Simulate Voice Speech-to-Text Transcription with confidence (Doc 1: Sec 6, Doc 3: Sec 3)
+ * Real Voice Speech-to-Text Transcription via Gemini Multimodal Audio or Whisper API,
+ * with explicit simulated preset mode when `voiceSampleType` is requested without audio.
  */
-router.post('/transcribe-voice', (req, res) => {
+router.post('/transcribe-voice', async (req, res) => {
   try {
-    const { voiceSampleType } = req.body;
+    const { audioBase64, mimeType = 'audio/webm', language = 'auto', voiceSampleType } = req.body || {};
+
+    if (typeof audioBase64 === 'string' && audioBase64.trim().length > 0) {
+      if (audioBase64.length > 12_000_000) {
+        return res.status(413).json({ error: 'Audio recording is too large. Keep voice notes under 90 seconds.' });
+      }
+
+      try {
+        const sttResult = await transcribeAudioWithLLM({
+          audioBase64,
+          mimeType,
+          languageHint: language,
+        });
+
+        if (!sttResult) {
+          return res.status(503).json({
+            error: 'No Cloud STT provider configured. Set GEMINI_API_KEY, OPENAI_API_KEY, or GROQ_API_KEY in backend/.env.',
+            sttAvailable: false,
+          });
+        }
+
+        if (!sttResult.transcript) {
+          return res.status(422).json({
+            error: 'No clear speech detected in the recording. Please speak closer to your microphone and try again.',
+            sttAvailable: true,
+            provider: sttResult.provider,
+            model: sttResult.model,
+          });
+        }
+
+        const ext = String(mimeType).includes('wav')
+          ? 'wav'
+          : String(mimeType).includes('mp3') || String(mimeType).includes('mpeg')
+          ? 'mp3'
+          : 'webm';
+
+        return res.json({
+          transcript: sttResult.transcript,
+          detectedLanguage: sttResult.detectedLanguage,
+          confidence: sttResult.confidence,
+          provider: sttResult.provider,
+          model: sttResult.model,
+          isSimulatedSample: false,
+          audioUrl: `patient_voice_${Date.now()}.${ext}`,
+        });
+      } catch (sttErr) {
+        return res.status(502).json({
+          error: `Speech-to-text transcription failed: ${sttErr.message}`,
+          sttAvailable: false,
+          status: sttErr.status || null,
+        });
+      }
+    }
+
+    if (!voiceSampleType) {
+      return res.status(400).json({ error: 'Provide audioBase64 for transcription or voiceSampleType for demo sample.' });
+    }
+
     const samples = {
       cardio: {
         transcript: 'I have been experiencing a sudden heaviness in my chest since this afternoon, and it tingles down my left arm when I exert myself.',
@@ -54,9 +113,13 @@ router.post('/transcribe-voice', (req, res) => {
     };
 
     const result = samples[voiceSampleType] || samples.general;
-    res.json(result);
+    return res.json({
+      ...result,
+      provider: 'demo-preset',
+      isSimulatedSample: true,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
@@ -89,8 +152,8 @@ router.post('/', authenticateToken, async (req, res) => {
       patient = await User.findById(patientId);
     }
 
-    // Run AI Categorization & Safety-Routing pipeline
-    const aiAnalysis = analyzeQuery({
+    // Run AI Categorization & Safety-Routing pipeline (with optional LLM title/ambiguous refinement)
+    const aiAnalysis = await analyzeQueryEnhanced({
       title: title || '',
       description: patientText,
       transcript: voiceData?.transcript || '',
@@ -103,7 +166,7 @@ router.post('/', authenticateToken, async (req, res) => {
     // Auto-generate title if missing or too short
     const finalTitle = (title && title.trim().length > 3)
       ? title.trim()
-      : generateClinicalTitle(patientText, finalCategory);
+      : (aiAnalysis.suggestedTitle || generateClinicalTitle(patientText, finalCategory));
 
     const query = new Query({
       title: finalTitle,
