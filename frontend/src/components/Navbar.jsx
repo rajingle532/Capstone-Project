@@ -233,12 +233,12 @@ const Navbar = () => {
   const doctorRankPercent = Math.round((doctorRankLevel / 8) * 100);
 
   return (
-    <header className="sticky top-0 z-40 w-full transition-all duration-200 py-2 sm:py-3 select-none max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 w-full transition-all duration-200 py-2 sm:py-3 select-none max-w-[1780px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10">
       {/* Floating Island Container — unified ByteMed Clinical Light + Royal Purple surface across all roles */}
       <div className={`relative rounded-2xl border transition-all duration-300 ${
         isScrolled
-          ? 'border-purple-200/95 bg-white/95 backdrop-blur-2xl shadow-[0_14px_34px_rgba(30,16,80,0.10)] text-slate-800'
-          : 'border-purple-200/75 bg-white/92 backdrop-blur-xl shadow-[0_4px_20px_rgba(30,16,80,0.05)] text-slate-800'
+          ? 'border-purple-200/90 bg-white/95 backdrop-blur-2xl shadow-lg shadow-purple-900/10 text-slate-800'
+          : 'border-purple-100/90 bg-white/90 backdrop-blur-xl shadow-xs text-slate-800'
       }`}>
 
         {/* Subtle Ambient Underglow */}
