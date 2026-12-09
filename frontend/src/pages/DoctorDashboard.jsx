@@ -12,7 +12,6 @@ import {
   Clock,
   CheckCircle2,
   MessageSquare,
-  Sparkles,
   RefreshCw,
   Award,
   TrendingUp,
@@ -69,7 +68,6 @@ const DoctorDashboard = () => {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [availability, setAvailability] = useState(user?.availability || 'OFFLINE');
-  const [approving, setApproving] = useState(false);
   const [toggling, setToggling] = useState(false);
 
   const [reputationData, setReputationData] = useState(null);
@@ -337,20 +335,6 @@ const DoctorDashboard = () => {
     }
   };
 
-  const handleApproveAccount = async () => {
-    try {
-      setApproving(true);
-      const { data } = await api.put(`/doctors/${doctorId}/approve`);
-      updateUser({ status: data.status || 'VERIFIED' });
-      toast.success('Physician license verified successfully!');
-      navigate('/doctor');
-    } catch {
-      toast.error('Failed to approve account');
-    } finally {
-      setApproving(false);
-    }
-  };
-
   const docStats = reputationData?.doctor;
   const rankLevel = parseRankLevel(docStats?.plusRank || user?.plusRank);
   const rankProgress = reputationData?.ranking?.progressPercent ?? Math.round((rankLevel / 8) * 100);
@@ -414,26 +398,6 @@ const DoctorDashboard = () => {
                   {user.credentials || 'MD Verification File'}
                 </span>
               </div>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-purple-50/70 border border-purple-200 text-left space-y-3">
-              <div className="flex items-center space-x-2 text-[#5B2BE0] font-extrabold text-xs">
-                <Sparkles className="w-4 h-4" />
-                <span>Prototype Admin Fast-Track</span>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Simulate instant administrative verification to unlock the Physician Command Center, triage queue, follow-ups, and live consultations.
-              </p>
-              <Button
-                variant="brand"
-                size="md"
-                isLoading={approving}
-                onClick={handleApproveAccount}
-                className="w-full"
-                icon={CheckCircle2}
-              >
-                Simulate Admin Verification Approval
-              </Button>
             </div>
           </div>
         </div>

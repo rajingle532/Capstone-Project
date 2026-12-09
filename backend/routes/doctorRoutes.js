@@ -40,12 +40,11 @@ router.get('/available', async (req, res) => {
 });
 
 /**
- * Approve doctor (ADMIN always, or self fast-track in prototype mode only)
+ * Approve doctor (ADMIN only)
  */
 router.put('/:id/approve', authenticateToken, async (req, res) => {
   try {
-    const allowDemoFastTrack = process.env.ALLOW_DEMO_FASTTRACK !== 'false';
-    if (req.user.role !== 'ADMIN' && !(allowDemoFastTrack && isSelfOrAdmin(req, req.params.id))) {
+    if (req.user.role !== 'ADMIN') {
       return res.status(403).json({ message: 'Admin privileges required to approve medical licenses.' });
     }
 
