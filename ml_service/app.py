@@ -358,7 +358,10 @@ ROOT_CKPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CBM_B
 def get_model_state() -> Dict[str, Any]:
     global _MODEL_STATE
     if _MODEL_STATE is None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # On Hugging Face ZeroGPU Spaces, keep model execution on CPU inside the web process so
+        # API requests never hit ZeroGPU CUDA main-process init blocks or X-IP-Token rate limits.
+        force_cpu = _IS_HF_SPACE or os.environ.get("BYTEMED_FORCE_CPU", "").lower() == "true"
+        device = torch.device("cpu") if force_cpu else torch.device("cuda" if torch.cuda.is_available() else "cpu")
         if _is_valid_checkpoint(FINETUNED_CKPT_PATH):
             ckpt = FINETUNED_CKPT_PATH
         elif _is_valid_checkpoint(ROOT_CKPT_PATH):
@@ -631,6 +634,11 @@ def health():
             "error": str(exc),
             "expectedPaths": [FINETUNED_CKPT_PATH, DEFAULT_CBM_TYPE2_CKPT],
             "downloadUrl": DEFAULT_WEIGHTS_URL,
+        }
+    except Exception as exc:
+        return {
+            "status": "OFFLINE",
+            "error": f"{type(exc).__name__}: {exc}",
         }
     return {
         "status": "ONLINE",
