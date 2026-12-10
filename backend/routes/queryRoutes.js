@@ -347,6 +347,10 @@ router.post('/:id/follow-up', authenticateToken, async (req, res) => {
     const query = await Query.findById(req.params.id);
     if (!query) return res.status(404).json({ message: 'Query not found' });
 
+    if (req.user.role !== 'ADMIN' && query.patientId.toString() !== patientId) {
+      return res.status(403).json({ message: 'Only the patient who created this consultation may ask a follow-up question.' });
+    }
+
     query.followUps.push({
       patientId,
       question: question.trim(),

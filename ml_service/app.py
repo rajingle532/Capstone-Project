@@ -32,10 +32,26 @@ async def lifespan(application: FastAPI):
     yield
 
 
+def _resolve_cors_origins() -> List[str]:
+    raw = os.getenv("CORS_ORIGIN", "").strip()
+    if raw and raw != "*":
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    if os.getenv("NODE_ENV", "").lower() == "production" or os.getenv("BYTEMED_ENV", "").lower() == "production":
+        return []
+    return [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "http://localhost:5000",
+        "http://127.0.0.1:5000",
+    ]
+
+
 app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_resolve_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )

@@ -1,7 +1,31 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'bytemed_secret_key';
+const DEFAULT_DEV_JWT_SECRET = 'bytemed_secret_key';
+
+/**
+ * Resolves the active JWT signing secret and fails fast in production if unset or left on the dev fallback.
+ */
+function resolveJwtSecret() {
+  const secret = (process.env.JWT_SECRET || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  if (isProd && (!secret || secret === DEFAULT_DEV_JWT_SECRET)) {
+    throw new Error(
+      'CRITICAL SECURITY ERROR: Set a strong, unique JWT_SECRET in production (never use the dev fallback).'
+    );
+  }
+  if (!secret || secret === DEFAULT_DEV_JWT_SECRET) {
+    if (!resolveJwtSecret._warned && process.env.NODE_ENV !== 'test') {
+      console.warn('[ByteMed Auth] Using default development JWT_SECRET. Set a strong JWT_SECRET in .env before production deployment.');
+      resolveJwtSecret._warned = true;
+    }
+    return DEFAULT_DEV_JWT_SECRET;
+  }
+  return secret;
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 /**
  * Verifies JWT token and attaches user to request
@@ -78,5 +102,6 @@ module.exports = {
   authenticateToken,
   optionalAuth,
   requireRole,
+  resolveJwtSecret,
   JWT_SECRET
 };

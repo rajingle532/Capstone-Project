@@ -80,7 +80,10 @@ router.get('/ice-config', authenticateToken, (req, res) => {
  */
 router.put('/:id/approve', authenticateToken, async (req, res) => {
   try {
-    const allowDemoFastTrack = process.env.ALLOW_DEMO_FASTTRACK !== 'false';
+    const isProd = process.env.NODE_ENV === 'production';
+    const allowDemoFastTrack = isProd
+      ? process.env.ALLOW_DEMO_FASTTRACK === 'true'
+      : process.env.ALLOW_DEMO_FASTTRACK !== 'false';
     if (req.user.role !== 'ADMIN' && !(allowDemoFastTrack && isSelfOrAdmin(req, req.params.id))) {
       return res.status(403).json({ message: 'Admin privileges required to approve medical licenses.' });
     }
@@ -93,12 +96,12 @@ router.put('/:id/approve', authenticateToken, async (req, res) => {
     await doctor.save();
 
     await logAudit({
-      actorId: doctor._id,
-      actorRole: 'SYSTEM',
+      actorId: req.user._id,
+      actorRole: req.user.role,
       action: 'DOCTOR_VERIFIED',
       targetType: 'DOCTOR',
       targetId: doctor._id,
-      details: { manualApproval: true }
+      details: { manualApproval: true, selfApproved: req.user._id.toString() === doctor._id.toString() }
     });
 
     res.json(doctor);

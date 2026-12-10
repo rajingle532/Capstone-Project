@@ -20,12 +20,26 @@ const realtimeBus = require('./services/realtimeBus');
 const LiveSession = require('./models/LiveSession');
 const User = require('./models/User');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
+const { JWT_SECRET } = require('./middleware/auth');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'bytemed_secret_key';
+function resolveCorsOrigin() {
+  const raw = (process.env.CORS_ORIGIN || '').trim();
+  if (raw && raw !== '*') {
+    return raw.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[ByteMed CORS] CORS_ORIGIN is not configured in production; blocking arbitrary cross-origin browser requests.');
+    return false;
+  }
+  return [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:4173',
+    'http://127.0.0.1:4173'
+  ];
+}
 
-const corsOrigin = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim())
-  : '*';
+const corsOrigin = resolveCorsOrigin();
 
 const app = express();
 const server = http.createServer(app);

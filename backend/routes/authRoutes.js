@@ -3,10 +3,11 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { logAudit } = require('../services/auditService');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'bytemed_secret_key';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PUBLIC_REGISTER_ROLES = new Set(['PATIENT', 'DOCTOR']);
 
 function sanitizeStringList(input, maxItems = 15, maxLen = 80) {
   const arr = Array.isArray(input)
@@ -61,22 +62,42 @@ function serializeUser(user) {
 router.post('/register', async (req, res) => {
   try {
     const { name, email, password, role, credentials, specialty, bio } = req.body;
-    const existingUser = await User.findOne({ email });
-    
+    const cleanName = typeof name === 'string' ? name.trim().slice(0, 100) : '';
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const rawPassword = typeof password === 'string' ? password : '';
+
+    if (!cleanName || cleanName.length < 2) {
+      return res.status(400).json({ message: 'Please provide a valid full name (at least 2 characters).' });
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid email address.' });
+    }
+    if (rawPassword.length < 6 || rawPassword.length > 128) {
+      return res.status(400).json({ message: 'Password must be between 6 and 128 characters long.' });
+    }
+
+    const requestedRole = typeof role === 'string' && role.trim() ? role.trim().toUpperCase() : 'PATIENT';
+    if (!PUBLIC_REGISTER_ROLES.has(requestedRole)) {
+      return res.status(403).json({
+        message: 'Public registration is restricted to Patient and Doctor accounts.'
+      });
+    }
+
+    const existingUser = await User.findOne({ email: cleanEmail });
     if (existingUser) return res.status(400).json({ message: 'User already exists' });
     
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(rawPassword, 10);
     const user = new User({
-      name,
-      email,
+      name: cleanName,
+      email: cleanEmail,
       password: hashedPassword,
-      role: role || 'PATIENT',
-      credentials: role === 'DOCTOR' ? credentials : null,
-      specialty: role === 'DOCTOR' ? (specialty || 'General') : undefined,
-      bio: bio || '',
-      status: role === 'DOCTOR' ? 'PENDING' : 'VERIFIED',
+      role: requestedRole,
+      credentials: requestedRole === 'DOCTOR' ? credentials : null,
+      specialty: requestedRole === 'DOCTOR' ? (specialty || 'General') : undefined,
+      bio: typeof bio === 'string' ? bio.trim().slice(0, 1000) : '',
+      status: requestedRole === 'DOCTOR' ? 'PENDING' : 'VERIFIED',
       accountState: 'ACTIVE',
-      totalReputationScore: role === 'DOCTOR' ? 100 : 0,
+      totalReputationScore: requestedRole === 'DOCTOR' ? 100 : 0,
       plusRank: 'Plus 1 (+)',
       rankNumber: 1
     });
@@ -125,10 +146,8 @@ router.post('/login', async (req, res) => {
       ]
     });
     
-    if (!user) return res.status(404).json({ message: 'User not found' });
-    
-    if (user.accountState === 'SUSPENDED') {
-      return res.status(403).json({ message: 'This account has been suspended by trust & safety moderators.' });
+    if (!user) {
+      return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
     // Try both raw and trimmed password
@@ -138,9 +157,11 @@ router.post('/login', async (req, res) => {
     }
 
     if (!isMatch) {
-      return res.status(400).json({ 
-        message: 'Invalid credentials. For demo accounts, the password is: password123' 
-      });
+      return res.status(401).json({ message: 'Invalid email or password.' });
+    }
+
+    if (user.accountState === 'SUSPENDED') {
+      return res.status(403).json({ message: 'This account has been suspended by trust & safety moderators.' });
     }
 
     const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;

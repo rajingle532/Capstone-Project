@@ -91,6 +91,38 @@ async function runEndToEndTests() {
     assert(adminAuth.status === 200 && adminAuth.data?.token, 'Admin Sarah logged in successfully');
     const adminToken = adminAuth.data?.token;
 
+    // 2b. Security Hardening Checks: RBAC register guard, input validation & uniform 401
+    const privEscReg = await request('POST', '/api/auth/register', {
+      name: 'Attacker User',
+      email: 'attacker@example.com',
+      password: 'password123',
+      role: 'ADMIN'
+    });
+    assert(privEscReg.status === 403, 'Auth Guard: Public /register blocks self-assigning ADMIN role (403)');
+
+    const invalidReg = await request('POST', '/api/auth/register', {
+      name: 'A',
+      email: 'not-an-email',
+      password: '123'
+    });
+    assert(invalidReg.status === 400, 'Auth Guard: Public /register validates name, email format, and password length (400)');
+
+    const badPassLogin = await request('POST', '/api/auth/login', {
+      email: 'patient.alice@bytemed.com',
+      password: 'wrongpassword'
+    });
+    const unknownLogin = await request('POST', '/api/auth/login', {
+      email: 'nonexistent.user@bytemed.com',
+      password: 'wrongpassword'
+    });
+    assert(
+      badPassLogin.status === 401 &&
+      unknownLogin.status === 401 &&
+      !String(badPassLogin.data?.message || '').includes('password123') &&
+      !String(unknownLogin.data?.message || '').includes('User not found'),
+      'Auth Guard: /login returns uniform 401 without user enumeration or password hints'
+    );
+
     // 3. Clinical Queries & AI Triage
     console.log('\n3. Testing Clinical Queries & Deterministic AI Triage...');
 
@@ -333,7 +365,12 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       'Simulate Triage elevates cardiac red flags to CRITICAL_EMERGENCY'
     );
 
-    // 10b. Physician Follow-Up Reply
+    // 10b. Physician Follow-Up Reply & Ownership Guard
+    const unauthFollowUp = await request('POST', `/api/queries/${emQueryId}/follow-up`, {
+      question: 'Unauthorized follow-up probe from another patient'
+    }, bobToken);
+    assert(unauthFollowUp.status === 403, 'Ownership Guard: Non-owner patient rejected from posting follow-up question (403)');
+
     const emFollowUpId = followUp.data?.followUps?.[0]?._id;
     const followUpReply = await request('POST', `/api/queries/${emQueryId}/follow-up/${emFollowUpId}/reply`, {
       doctorId: smithId,
