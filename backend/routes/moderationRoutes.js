@@ -7,6 +7,7 @@ const LiveSession = require('../models/LiveSession');
 const AuditEvent = require('../models/AuditEvent');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
+const { getLlmStatus } = require('../services/llmClient');
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -95,6 +96,19 @@ router.put('/cases/:id/action', authenticateToken, requireRole('ADMIN', 'MODERAT
         await Query.findByIdAndUpdate(modCase.targetId, { moderationStatus: 'HIDDEN' });
       } else if (modCase.targetType === 'RESPONSE') {
         await Response.findByIdAndUpdate(modCase.targetId, { moderationStatus: 'HIDDEN' });
+      }
+    } else if (actionTaken === 'NONE') {
+      // Dismissing a report restores FLAGGED content back to APPROVED
+      if (modCase.targetType === 'QUERY') {
+        await Query.findOneAndUpdate(
+          { _id: modCase.targetId, moderationStatus: 'FLAGGED' },
+          { moderationStatus: 'APPROVED' }
+        );
+      } else if (modCase.targetType === 'RESPONSE') {
+        await Response.findOneAndUpdate(
+          { _id: modCase.targetId, moderationStatus: 'FLAGGED' },
+          { moderationStatus: 'APPROVED' }
+        );
       }
     } else if (actionTaken === 'SUSPENSION') {
       if (modCase.targetType === 'DOCTOR_PROFILE' || modCase.targetType === 'USER') {
@@ -235,10 +249,22 @@ router.get('/ops-metrics', authenticateToken, requireRole('ADMIN', 'MODERATOR'),
       .limit(100);
     const avgConfidence = queriesWithAi.length > 0
       ? (queriesWithAi.reduce((acc, q) => acc + (q.aiCategorization?.confidenceScore || 0.85), 0) / queriesWithAi.length)
-      : 0.91;
+      : 0;
+
+    // Real AI Response Evaluation & Safety Telemetry
+    const [evalAgg, flaggedEvalCount, llmStatus] = await Promise.all([
+      Response.aggregate([
+        { $match: { 'aiEvaluation.compositeScore': { $exists: true } } },
+        { $group: { _id: null, count: { $sum: 1 }, avgScore: { $avg: '$aiEvaluation.compositeScore' } } }
+      ]),
+      Response.countDocuments({ 'aiEvaluation.outcome': 'SAFETY_FLAG' }),
+      getLlmStatus({ probe: false })
+    ]);
+
+    const evalStats = evalAgg[0] || { count: 0, avgScore: 0 };
 
     res.json({
-      systemStatus: 'OPTIMAL_HEALTH',
+      systemStatus: llmStatus.cloudLlmEnabled && !llmStatus.healthy ? 'DEGRADED_LLM' : 'OPTIMAL_HEALTH',
       uptimeSeconds: Math.floor(process.uptime()),
       timestamp: new Date(),
       queries: {
@@ -262,10 +288,16 @@ router.get('/ops-metrics', authenticateToken, requireRole('ADMIN', 'MODERATOR'),
         leaseWorkerHealthy: true
       },
       aiRouter: {
-        modelIdentifier: 'ByteMed-BioRouter-v2',
+        modelIdentifier: llmStatus.healthy ? `ByteMed-ClinicalRouter-LLM (${llmStatus.model})` : 'ByteMed-ClinicalRouter-v2.2',
         avgConfidence: Number(avgConfidence.toFixed(2)),
         emergencyThreshold: 'CRITICAL_HIGH',
-        status: 'ACTIVE_TRIAGE'
+        status: llmStatus.status,
+        cloudLlm: llmStatus,
+        responseEval: {
+          totalEvaluated: evalStats.count || 0,
+          avgCompositeScore: Math.round(evalStats.avgScore || 0),
+          safetyFlaggedCount: flaggedEvalCount
+        }
       },
       moderation: {
         pendingCases

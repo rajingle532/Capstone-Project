@@ -3,15 +3,103 @@ const Response = require('../models/Response');
 const Query = require('../models/Query');
 const User = require('../models/User');
 const Feedback = require('../models/Feedback');
+const ModerationCase = require('../models/ModerationCase');
 const { evaluateDoctorResponse } = require('../services/aiService');
 const { translateToLanguage } = require('../services/geminiService');
 const { recordContribution, recomputeDoctorReputation } = require('../services/reputationService');
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
-const { emitBroadcast } = require('../services/realtimeBus');
+const { emitBroadcast, emitToRole } = require('../services/realtimeBus');
 const { optionalAuth, authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
+
+/**
+ * Automatically creates/updates a Trust & Safety ModerationCase when AI evaluation raises a SAFETY_FLAG.
+ */
+async function handleSafetyAutoModeration({ response, query, doctor, aiEvaluation }) {
+  const isSafetyFlagged =
+    aiEvaluation?.outcome === 'SAFETY_FLAG' ||
+    (typeof aiEvaluation?.safety === 'number' && aiEvaluation.safety < 70) ||
+    (Array.isArray(aiEvaluation?.flags) && aiEvaluation.flags.length > 0);
+
+  if (!isSafetyFlagged) return null;
+
+  response.moderationStatus = 'FLAGGED';
+  response.reportCount = (response.reportCount || 0) + 1;
+  await response.save();
+
+  const severity = aiEvaluation.safety < 50 ? 'CRITICAL_SAFETY' : 'HIGH';
+  const flagsList = Array.isArray(aiEvaluation.flags) && aiEvaluation.flags.length > 0
+    ? aiEvaluation.flags.join('; ')
+    : aiEvaluation.evaluationSummary || 'Clinical safety threshold breached.';
+
+  const description = `[Auto-Flagged by ${aiEvaluation.modelIdentifier}] Dr. ${doctor?.name || 'Physician'} response on "${query?.title || 'Patient Query'}" scored ${aiEvaluation.safety}/100 safety. Reasons: ${flagsList}`;
+
+  // Avoid duplicate pending cases if physician edits an already-flagged response
+  let modCase = await ModerationCase.findOne({
+    targetType: 'RESPONSE',
+    targetId: response._id,
+    reporterType: 'AI_SYSTEM',
+    status: { $in: ['PENDING_TRIAGE', 'UNDER_REVIEW'] },
+  });
+
+  if (modCase) {
+    modCase.severity = severity;
+    modCase.description = description;
+    modCase.aiFlags = aiEvaluation.flags || [];
+    modCase.aiSafetyScore = aiEvaluation.safety;
+    modCase.aiModelIdentifier = aiEvaluation.modelIdentifier || '';
+    await modCase.save();
+  } else {
+    modCase = await ModerationCase.create({
+      targetType: 'RESPONSE',
+      targetId: response._id,
+      reporterType: 'AI_SYSTEM',
+      reasonCategory: 'CLINICALLY_UNSAFE',
+      description,
+      severity,
+      status: 'PENDING_TRIAGE',
+      aiFlags: aiEvaluation.flags || [],
+      aiSafetyScore: aiEvaluation.safety,
+      aiModelIdentifier: aiEvaluation.modelIdentifier || '',
+    });
+  }
+
+  await logAudit({
+    actorId: doctor?._id || response.doctorId,
+    actorRole: 'SYSTEM',
+    action: 'AI_SAFETY_FLAG_TRIGGERED',
+    targetType: 'RESPONSE',
+    targetId: response._id,
+    details: {
+      moderationCaseId: modCase._id,
+      safetyScore: aiEvaluation.safety,
+      flags: aiEvaluation.flags,
+      modelIdentifier: aiEvaluation.modelIdentifier,
+    },
+  });
+
+  const moderators = await User.find({
+    role: { $in: ['ADMIN', 'MODERATOR'] },
+    accountState: { $ne: 'SUSPENDED' },
+  }).select('_id');
+
+  for (const mod of moderators) {
+    await createNotification({
+      recipientId: mod._id,
+      title: '🚨 AI Safety Flag Triggered on Doctor Advice',
+      message: `Response by Dr. ${doctor?.name || 'Physician'} flagged (${aiEvaluation.safety}/100 safety) and queued for moderation.`,
+      type: 'MODERATION_ALERT',
+      link: '/admin',
+    });
+  }
+
+  emitToRole('ADMIN', 'moderation:flagged', { moderationCaseId: modCase._id, responseId: response._id });
+  emitToRole('MODERATOR', 'moderation:flagged', { moderationCaseId: modCase._id, responseId: response._id });
+
+  return modCase;
+}
 
 /**
  * Doctor submits clinical response
@@ -35,8 +123,8 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
     const query = await Query.findById(queryId);
     if (!query) return res.status(404).json({ message: 'Query not found' });
 
-    // 1. Run AI Clinical Response Evaluation Pipeline
-    const aiEvaluation = evaluateDoctorResponse(query.title + ' ' + query.description, content);
+    // 1. Run AI Clinical Response Evaluation Pipeline (LLM + Deterministic Safety Floor)
+    const aiEvaluation = await evaluateDoctorResponse(query.title + ' ' + query.description, content);
 
     // 1b. Translate doctor's response into patient's original language if needed
     let translatedContent = '';
@@ -62,6 +150,9 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
     });
 
     await response.save();
+
+    // 2b. Auto-escalate SAFETY_FLAG responses into Moderation pipeline
+    const autoModerationCase = await handleSafetyAutoModeration({ response, query, doctor, aiEvaluation });
 
     // 3. Mark query as ANSWERED
     query.status = 'ANSWERED';
@@ -100,7 +191,11 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
     const populated = await Response.findById(response._id)
       .populate('doctorId', 'name plusRank rankNumber specialty averageAiScore credentials');
     emitBroadcast('response:created', { queryId, responseId: response._id });
-    res.status(201).json(populated);
+    const out = populated.toObject();
+    if (autoModerationCase) {
+      out.autoModerationCaseId = autoModerationCase._id;
+    }
+    res.status(201).json(out);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -121,9 +216,10 @@ router.put('/:id', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req
     }
 
     const query = await Query.findById(response.queryId);
+    const doctor = await User.findById(response.doctorId);
 
-    // 1. Re-evaluate with AI
-    const aiEvaluation = evaluateDoctorResponse(
+    // 1. Re-evaluate with AI (LLM + Deterministic Safety Floor)
+    const aiEvaluation = await evaluateDoctorResponse(
       query ? (query.title + ' ' + query.description) : '',
       content
     );
@@ -138,6 +234,9 @@ router.put('/:id', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req
     });
 
     await response.save();
+
+    // 2b. Auto-escalate SAFETY_FLAG revisions into Moderation pipeline
+    const autoModerationCase = await handleSafetyAutoModeration({ response, query, doctor, aiEvaluation });
 
     // 3. Audit Log
     await logAudit({
@@ -157,7 +256,11 @@ router.put('/:id', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req
       .populate('endorsements.doctorId', 'name plusRank specialty');
 
     emitBroadcast('response:created', { queryId: response.queryId?.toString(), responseId: response._id });
-    res.json(populated);
+    const out = populated.toObject();
+    if (autoModerationCase) {
+      out.autoModerationCaseId = autoModerationCase._id;
+    }
+    res.json(out);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

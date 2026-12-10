@@ -87,6 +87,12 @@ router.put('/:id/availability', authenticateToken, async (req, res) => {
     if (!doctor || doctor.role !== 'DOCTOR') return res.status(404).json({ message: 'Doctor not found' });
     if (doctor.status !== 'VERIFIED') return res.status(403).json({ message: 'Doctor is not verified yet.' });
 
+    // If the doctor explicitly switches back to AVAILABLE/OFFLINE, close any dangling session locks
+    await LiveSession.updateMany(
+      { doctorId: doctor._id, status: { $in: ['RESERVED', 'CONNECTING', 'IN_SESSION'] } },
+      { $set: { status: 'CANCELLED', endedAt: new Date() } }
+    );
+
     doctor.availability = availability;
     doctor.lastActiveAt = new Date();
     await doctor.save();
@@ -118,8 +124,13 @@ router.put('/:id/heartbeat', authenticateToken, async (req, res) => {
     const doctor = await User.findByIdAndUpdate(
       req.params.id,
       { $set: { lastActiveAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('availability lastActiveAt');
+
+    await LiveSession.updateMany(
+      { doctorId: req.params.id, status: { $in: ['RESERVED', 'CONNECTING', 'IN_SESSION'] } },
+      { $set: { lastHeartbeat: new Date() } }
+    );
 
     res.json({ ok: true, availability: doctor?.availability });
   } catch (err) {
@@ -317,6 +328,27 @@ router.get('/:id/incoming-call', authenticateToken, async (req, res) => {
         timeRemainingSeconds
       }
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Get active ongoing IN_SESSION consultation for a doctor (so they can rejoin or release a stuck lock)
+ */
+router.get('/:id/active-session', authenticateToken, async (req, res) => {
+  try {
+    if (!isSelfOrAdmin(req, req.params.id)) {
+      return res.status(403).json({ message: 'Unauthorized active session check.' });
+    }
+    const session = await LiveSession.findOne({
+      doctorId: req.params.id,
+      status: { $in: ['IN_SESSION', 'RESERVED', 'CONNECTING'] }
+    })
+      .sort({ startedAt: -1 })
+      .populate('patientId', 'name email');
+
+    res.json({ active: Boolean(session), session: session || null });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

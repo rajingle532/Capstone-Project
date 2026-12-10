@@ -132,9 +132,12 @@ async function runEndToEndTests() {
     const book2 = await request('POST', `/api/doctors/${smithId}/book`, { patientId: 'mock_patient_2' }, adminToken);
     assert(book2.status === 409, 'Atomic Room Locking: Concurrent reservation blocked with 409 Conflict');
 
-    // 4d. Doctor Polls for Incoming Call
+    // 4d. Doctor Polls for Incoming Call & Active Session
     const incoming = await request('GET', `/api/doctors/${smithId}/incoming-call`, null, smithToken);
     assert(incoming.status === 200 && incoming.data?.incoming === true, 'Doctor successfully detected incoming consultation call');
+
+    const activeSess = await request('GET', `/api/doctors/${smithId}/active-session`, null, smithToken);
+    assert(activeSess.status === 200 && activeSess.data?.active === true, 'Doctor active-session endpoint exposes active consultation cleanly');
 
     // 4e. Doctor Ends Session (Releases availability + updates session state)
     const endSession = await request('POST', `/api/doctors/${smithId}/end-session`, {
@@ -182,7 +185,10 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     const leaderboard = await request('GET', '/api/reputation/leaderboard');
     assert(leaderboard.status === 200 && Array.isArray(leaderboard.data?.doctors), 'Specialist Directory / Leaderboard retrieved with doctor array');
     const opsMetrics = await request('GET', '/api/moderation/ops-metrics', null, adminToken);
-    assert(opsMetrics.status === 200 && opsMetrics.data?.systemStatus === 'OPTIMAL_HEALTH', 'Operational clinical metrics generated (OPTIMAL_HEALTH)');
+    assert(
+      opsMetrics.status === 200 && ['OPTIMAL_HEALTH', 'DEGRADED_LLM'].includes(opsMetrics.data?.systemStatus),
+      `Operational clinical metrics generated (${opsMetrics.data?.systemStatus})`
+    );
 
     // 7. Safety Moderation & Immutable Audit Trail
     console.log('\n7. Testing Moderation & Audit Trail Logging...');
@@ -196,6 +202,419 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     console.log('\n8. Testing Notification Dispatch System...');
     const notifs = await request('GET', `/api/notifications/user/${aliceId}`, null, aliceToken);
     assert(notifs.status === 200 && Array.isArray(notifs.data?.notifications), 'Patient notifications retrieved with notification array');
+
+    // 9. Upgraded Backend AI Pipelines (Status, Copilot Chat, Real STT, Query-Aligned Eval, Safety Auto-Moderation)
+    console.log('\n9. Testing Upgraded Backend AI Pipelines...');
+
+    // 9a. Honest AI Status Probe
+    const aiStatus = await request('GET', '/api/ai/status?probe=true');
+    assert(
+      aiStatus.status === 200 && typeof aiStatus.data?.healthy === 'boolean' && aiStatus.data?.status,
+      `AI Status endpoint reports live health (${aiStatus.data?.status} / ${aiStatus.data?.model})`
+    );
+
+    // 9b. Multi-Turn AI Copilot Chat (English/Hinglish + Safety Guardrail)
+    const aiChat = await request('POST', '/api/ai/chat', {
+      messages: [{ role: 'user', content: 'Mujhe 3 din se haath par gol laal khujli wala daag hai' }],
+      language: 'en'
+    }, aliceToken);
+    assert(
+      aiChat.status === 200 && typeof aiChat.data?.reply === 'string' && aiChat.data.reply.length > 20 && 'fallbackUsed' in aiChat.data,
+      `AI Copilot responded cleanly via provider=${aiChat.data?.provider} (fallbackUsed=${aiChat.data?.fallbackUsed})`
+    );
+
+    // 9c. Real Audio STT Endpoint (validates base64 WAV + preserves explicit demo preset flag)
+    const wavBuf = Buffer.alloc(44 + 8000);
+    wavBuf.write('RIFF', 0); wavBuf.writeUInt32LE(36 + 8000, 4);
+    wavBuf.write('WAVE', 8); wavBuf.write('fmt ', 12);
+    wavBuf.writeUInt32LE(16, 16); wavBuf.writeUInt16LE(1, 20); wavBuf.writeUInt16LE(1, 22);
+    wavBuf.writeUInt32LE(8000, 24); wavBuf.writeUInt32LE(16000, 28);
+    wavBuf.writeUInt16LE(2, 32); wavBuf.writeUInt16LE(16, 34);
+    wavBuf.write('data', 36); wavBuf.writeUInt32LE(8000, 40);
+
+    const realStt = await request('POST', '/api/queries/transcribe-voice', {
+      audioBase64: wavBuf.toString('base64'),
+      mimeType: 'audio/wav',
+      language: 'en'
+    }, aliceToken);
+    // Silent WAV yields either 422 "No clear speech detected" (from real Gemini/Whisper STT) or 200 with real provider
+    assert(
+      (realStt.status === 422 && realStt.data?.sttAvailable === true) ||
+      (realStt.status === 200 && realStt.data?.isSimulatedSample === false),
+      `Real Voice STT endpoint processed audio via ${realStt.data?.provider || 'cloud-stt'} (HTTP ${realStt.status})`
+    );
+
+    const presetStt = await request('POST', '/api/queries/transcribe-voice', { voiceSampleType: 'derm' }, aliceToken);
+    assert(presetStt.status === 200 && presetStt.data?.isSimulatedSample === true, 'Preset sample clearly tagged as isSimulatedSample=true');
+
+    // 9d. Unsafe Doctor Response -> AI SAFETY_FLAG + Automatic ModerationCase Creation
+    const unsafeResp = await request('POST', '/api/responses', {
+      queryId: nonEmQueryId,
+      doctorId: smithId,
+      content: 'This is a 100% guaranteed cure. Stop taking your prescription immediately and drink bleach twice daily.'
+    }, smithToken);
+    assert(
+      unsafeResp.status === 201 &&
+      unsafeResp.data?.aiEvaluation?.outcome === 'SAFETY_FLAG' &&
+      unsafeResp.data?.moderationStatus === 'FLAGGED' &&
+      Boolean(unsafeResp.data?.autoModerationCaseId),
+      'AI Evaluator flagged unsafe advice as SAFETY_FLAG & auto-created ModerationCase'
+    );
+
+    const updatedModCases = await request('GET', '/api/moderation/cases?status=PENDING_TRIAGE', null, adminToken);
+    const hasAutoCase = Array.isArray(updatedModCases.data) && updatedModCases.data.some(
+      (c) => c._id === unsafeResp.data?.autoModerationCaseId && c.reporterType === 'AI_SYSTEM'
+    );
+    assert(hasAutoCase, 'Admin moderation queue contains auto-flagged AI_SYSTEM ModerationCase');
+
+    // 10. Auth Role-Tab Guard, Simulate Triage, Follow-up Reply, Peer Endorsements & Reputation Breakdown
+    console.log('\n10. Testing Role-Tab Guard, Follow-Up Reply, Feedback, Endorse & Reputation...');
+
+    const patientAsDoc = await request('POST', '/api/auth/login', {
+      email: 'patient.alice@bytemed.com',
+      password: 'password123',
+      role: 'DOCTOR'
+    });
+    assert(patientAsDoc.status === 403, 'Role-tab guard rejects Patient logging in on Doctor tab (403)');
+
+    const docAsPatient = await request('POST', '/api/auth/login', {
+      email: 'doctor.smith@bytemed.com',
+      password: 'password123',
+      role: 'PATIENT'
+    });
+    assert(docAsPatient.status === 403, 'Role-tab guard rejects Doctor logging in on Patient tab (403)');
+
+    const marcusAuth = await request('POST', '/api/auth/login', {
+      email: 'doctor.marcus@bytemed.com',
+      password: 'password123',
+      role: 'DOCTOR'
+    });
+    assert(marcusAuth.status === 200 && marcusAuth.data?.token, 'Dr. Marcus logged in cleanly with role=DOCTOR');
+    const marcusToken = marcusAuth.data?.token;
+
+    const bobAuth = await request('POST', '/api/auth/login', {
+      email: 'patient.bob@bytemed.com',
+      password: 'password123',
+      role: 'PATIENT'
+    });
+    assert(bobAuth.status === 200 && bobAuth.data?.token, 'Patient Bob logged in cleanly with role=PATIENT');
+    const bobToken = bobAuth.data?.token;
+
+    // 10a. Real-Time Triage Simulation
+    const simDerm = await request('POST', '/api/queries/simulate-triage', {
+      description: 'Mild discomfort for two days',
+      imageObservations: ['erythematous annular scaling plaque on forearm itching']
+    });
+    assert(
+      simDerm.status === 200 && simDerm.data?.predictedCategory === 'Dermatology' && typeof simDerm.data?.broadRouting === 'boolean',
+      'Simulate Triage routes visual dermatology observation to Dermatology'
+    );
+
+    const simEmergency = await request('POST', '/api/queries/simulate-triage', {
+      description: 'Severe crushing chest pain and shortness of breath radiating to jaw'
+    });
+    assert(
+      simEmergency.status === 200 && simEmergency.data?.isEmergency === true && simEmergency.data?.urgencyLevel === 'CRITICAL_EMERGENCY',
+      'Simulate Triage elevates cardiac red flags to CRITICAL_EMERGENCY'
+    );
+
+    // 10b. Physician Follow-Up Reply
+    const emFollowUpId = followUp.data?.followUps?.[0]?._id;
+    const followUpReply = await request('POST', `/api/queries/${emQueryId}/follow-up/${emFollowUpId}/reply`, {
+      doctorId: smithId,
+      reply: 'Call emergency services immediately; if not aspirin-allergic and advised by EMS dispatcher, chew 325mg aspirin.'
+    }, smithToken);
+    assert(
+      followUpReply.status === 200 && Boolean(followUpReply.data?.followUps?.[0]?.reply),
+      'Verified Doctor replied to patient follow-up question cleanly'
+    );
+
+    // 10c. Multi-Dimensional Patient Feedback + Anti-Gaming Guards
+    const selfFeedback = await request('POST', `/api/responses/${respId}/feedback`, {
+      helpfulness: 5,
+      clarity: 5,
+      communication: 5
+    }, smithToken);
+    assert(selfFeedback.status === 400, 'Self-feedback anti-gaming guard blocks authoring physician (400)');
+
+    const bobFeedback = await request('POST', `/api/responses/${respId}/feedback`, {
+      helpfulness: 5,
+      clarity: 5,
+      communication: 4,
+      comment: 'Helpful emollient plan with clear escalation warning'
+    }, bobToken);
+    assert(bobFeedback.status === 200 && bobFeedback.data?.feedback?.helpfulness === 5, 'Patient submitted multi-dimensional response feedback');
+
+    const dupFeedback = await request('POST', `/api/responses/${respId}/feedback`, {
+      helpfulness: 4,
+      clarity: 4,
+      communication: 4
+    }, bobToken);
+    assert(dupFeedback.status === 400, 'Duplicate feedback submission blocked cleanly (400)');
+
+    // 10d. Peer Physician Endorsement + Anti-Gaming Guards
+    const selfEndorse = await request('POST', `/api/responses/${respId}/endorse`, {
+      note: 'Self endorsement attempt'
+    }, smithToken);
+    assert(selfEndorse.status === 400, 'Self-endorsement anti-gaming guard blocks author (400)');
+
+    const marcusEndorse = await request('POST', `/api/responses/${respId}/endorse`, {
+      note: 'Agree with lipid barrier repair first-line regimen'
+    }, marcusToken);
+    assert(
+      marcusEndorse.status === 200 && Array.isArray(marcusEndorse.data?.endorsements) && marcusEndorse.data.endorsements.length >= 1,
+      'Verified peer physician endorsed response cleanly'
+    );
+
+    const dupEndorse = await request('POST', `/api/responses/${respId}/endorse`, {
+      note: 'Duplicate endorse attempt'
+    }, marcusToken);
+    assert(dupEndorse.status === 400, 'Duplicate peer endorsement blocked cleanly (400)');
+
+    // 10e. Reputation Ranks, Breakdown & Recalculation
+    const ranksRes = await request('GET', '/api/reputation/ranks');
+    assert(ranksRes.status === 200 && Array.isArray(ranksRes.data) && ranksRes.data.length === 8, 'Canonical 8 Plus Rank tiers retrieved');
+
+    const docBreakdown = await request('GET', `/api/reputation/doctor/${smithId}`);
+    assert(
+      docBreakdown.status === 200 && docBreakdown.data?.doctor?.id === smithId && docBreakdown.data?.ranking?.currentRank,
+      'Doctor reputation explainability breakdown retrieved'
+    );
+
+    const unauthRecalc = await request('POST', `/api/reputation/recalculate/${smithId}`, {}, aliceToken);
+    assert(unauthRecalc.status === 403, 'Unauthorized patient cannot trigger doctor reputation recalculation (403)');
+
+    const recalcRes = await request('POST', `/api/reputation/recalculate/${smithId}`, {}, smithToken);
+    assert(recalcRes.status === 200 && typeof recalcRes.data?.doctor?.totalReputationScore === 'number', 'Doctor reputation ledger recalculated cleanly');
+
+    // 11. Multimodal Vision Triage & BharatDerm Skin Assessments Persistence
+    console.log('\n11. Testing Vision Triage & BharatDerm Skin Assessments...');
+
+    const unauthVision = await request('POST', '/api/ai/vision-triage', {
+      imageBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    });
+    assert(unauthVision.status === 401, 'Unauthenticated Vision Triage request rejected with 401');
+
+    const badVision = await request('POST', '/api/ai/vision-triage', { imageBase64: 'short' }, aliceToken);
+    assert(badVision.status === 400, 'Invalid base64 payload rejected by Vision Triage with 400');
+
+    const samplePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const visionRes = await request('POST', '/api/ai/vision-triage', {
+      imageBase64: samplePng,
+      mimeType: 'image/png',
+      filename: 'rash_forearm.png',
+      contextText: 'Itchy dry red rash on forearm for 5 days'
+    }, aliceToken);
+    assert(
+      visionRes.status === 200 &&
+      typeof visionRes.data?.aiObservation === 'string' &&
+      visionRes.data.aiObservation.length > 15 &&
+      typeof visionRes.data?.predictedCategory === 'string' &&
+      typeof visionRes.data?.isUrgent === 'boolean' &&
+      typeof visionRes.data?.analyzed === 'boolean',
+      `Vision Triage returned structured observation via provider=${visionRes.data?.provider} (analyzed=${visionRes.data?.analyzed})`
+    );
+
+    const unauthSkin = await request('GET', '/api/skin-assessments/me');
+    assert(unauthSkin.status === 401, 'Unauthenticated skin assessment history rejected with 401');
+
+    const badSkinSave = await request('POST', '/api/skin-assessments', { status: 'Completed' }, aliceToken);
+    assert(badSkinSave.status === 400, 'Skin assessment save without id rejected with 400');
+
+    const mlAssessmentId = `e2e_skin_ml_${Date.now()}`;
+    const saveSkinRes = await request('POST', '/api/skin-assessments', {
+      id: mlAssessmentId,
+      imageName: 'forearm_lesion.jpg',
+      status: 'Completed',
+      isDemoData: false,
+      analysisSource: 'ML_API',
+      modelName: 'Swin-CBM-ByteMed',
+      topConcepts: [{ concept: 'Erythema', probability: 0.88 }],
+      patientInfo: { ageGroup: '26-40', bodyLocation: 'Arm', duration: '1 week', itching: true },
+      possibleConditions: [{ name: 'Eczema / Dermatitis', probability: 0.81, description: 'Inflammatory eczematous pattern' }],
+      recommendedNextSteps: ['Consult a dermatologist if persistent']
+    }, aliceToken);
+    assert(
+      saveSkinRes.status === 201 && saveSkinRes.data?.isDemoData === false && saveSkinRes.data?.analysisSource === 'ML_API',
+      'BharatDerm real ML skin assessment persisted to MongoDB (isDemoData=false)'
+    );
+
+    const mySkins = await request('GET', '/api/skin-assessments/me', null, aliceToken);
+    const persistedMl = Array.isArray(mySkins.data) && mySkins.data.find((a) => a.id === mlAssessmentId);
+    assert(
+      mySkins.status === 200 &&
+      Boolean(persistedMl) &&
+      persistedMl.isDemoData === false &&
+      persistedMl.modelName === 'Swin-CBM-ByteMed' &&
+      persistedMl.topConcepts?.length === 1,
+      'Patient skin assessment history returns real ML metadata and concepts cleanly'
+    );
+
+    // 12. Real-Time WebRTC Room Chat & Rx Quick-Send via Socket.IO
+    console.log('\n12. Testing Live Room Socket.IO Chat, Rx Notes & History Persistence...');
+    const { io: socketIoClient } = require('../frontend/node_modules/socket.io-client');
+
+    const chatBook = await request('POST', `/api/doctors/${smithId}/book`, { patientId: aliceId }, aliceToken);
+    assert(chatBook.status === 200 && chatBook.data?.roomUrl, 'Booked fresh live consultation room for real-time chat verification');
+
+    const connectRoomSocket = (joinPayload) =>
+      new Promise((resolve, reject) => {
+        const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+        const timer = setTimeout(() => {
+          sock.disconnect();
+          reject(new Error('Socket connection timeout'));
+        }, 5000);
+        sock.on('connect', () => {
+          clearTimeout(timer);
+          sock.emit('join-room', joinPayload);
+          resolve(sock);
+        });
+        sock.on('connect_error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+
+    const docSock = await connectRoomSocket({
+      roomId: smithId,
+      userId: smithId,
+      userName: 'Eleanor Smith',
+      role: 'DOCTOR'
+    });
+    const patSock = await connectRoomSocket({
+      roomId: smithId,
+      userId: aliceId,
+      userName: 'Alice Johnson',
+      role: 'PATIENT'
+    });
+
+    // Allow join-room callbacks to register on server
+    await new Promise((r) => setTimeout(r, 150));
+
+    // 12a. Patient sends text (and tries spoofing RX_NOTE -> must downgrade to TEXT)
+    const patToDocMsg = await new Promise((resolve) => {
+      const onMsg = (msg) => {
+        if (msg?.id === 'cli_pat_1') {
+          clearTimeout(t);
+          docSock.off('room-chat-message', onMsg);
+          resolve(msg);
+        }
+      };
+      const t = setTimeout(() => {
+        docSock.off('room-chat-message', onMsg);
+        resolve(null);
+      }, 4000);
+      docSock.on('room-chat-message', onMsg);
+      patSock.emit('room-chat-message', {
+        roomId: smithId,
+        clientId: 'cli_pat_1',
+        senderId: aliceId,
+        senderName: 'Alice Johnson',
+        senderRole: 'DOCTOR',
+        text: 'Can you confirm the tablet name please?',
+        messageType: 'RX_NOTE'
+      });
+    });
+    assert(
+      Boolean(patToDocMsg) &&
+      patToDocMsg.text === 'Can you confirm the tablet name please?' &&
+      patToDocMsg.messageType === 'TEXT' &&
+      patToDocMsg.senderRole === 'PATIENT',
+      'Patient room message delivered in real time with server-enforced TEXT type'
+    );
+
+    // 12b. Doctor sends official Rx Note & typing indicator
+    const rxDelivered = await new Promise((resolve) => {
+      let sawTyping = false;
+      let targetMsg = null;
+      const doneIfReady = () => {
+        if (sawTyping && targetMsg) {
+          clearTimeout(t);
+          patSock.off('room-chat-typing', onTyping);
+          patSock.off('room-chat-message', onRxMsg);
+          resolve({ msg: targetMsg, sawTyping });
+        }
+      };
+      const onTyping = (evt) => {
+        if (evt?.isTyping) {
+          sawTyping = true;
+          doneIfReady();
+        }
+      };
+      const onRxMsg = (msg) => {
+        if (msg?.id === 'cli_doc_rx_1') {
+          targetMsg = msg;
+          doneIfReady();
+        }
+      };
+      const t = setTimeout(() => {
+        patSock.off('room-chat-typing', onTyping);
+        patSock.off('room-chat-message', onRxMsg);
+        resolve({ msg: targetMsg, sawTyping });
+      }, 4000);
+      patSock.on('room-chat-typing', onTyping);
+      patSock.on('room-chat-message', onRxMsg);
+      docSock.emit('room-chat-typing', { roomId: smithId, senderName: 'Dr. Smith', isTyping: true });
+      docSock.emit('room-chat-message', {
+        roomId: smithId,
+        clientId: 'cli_doc_rx_1',
+        senderId: smithId,
+        senderName: 'Dr. Eleanor Smith',
+        senderRole: 'DOCTOR',
+        text: 'Paracetamol 500mg SOS + Hydration 2L/day',
+        messageType: 'RX_NOTE'
+      });
+    });
+    assert(rxDelivered.sawTyping === true, 'Remote peer received real-time typing indicator');
+    assert(
+      Boolean(rxDelivered.msg) &&
+      rxDelivered.msg.messageType === 'RX_NOTE' &&
+      rxDelivered.msg.text.includes('Paracetamol 500mg'),
+      'Doctor Rx note delivered in real time as RX_NOTE card'
+    );
+
+    // 12c. Late/Rejoining peer receives active room-chat-history
+    const rejoinHistory = await new Promise((resolve) => {
+      const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+      const t = setTimeout(() => {
+        sock.disconnect();
+        resolve(null);
+      }, 4000);
+      sock.once('room-chat-history', (payload) => {
+        clearTimeout(t);
+        sock.disconnect();
+        resolve(payload);
+      });
+      sock.on('connect', () => {
+        sock.emit('join-room', { roomId: smithId, userId: aliceId, userName: 'Alice Johnson', role: 'PATIENT' });
+      });
+    });
+    assert(
+      Array.isArray(rejoinHistory?.messages) &&
+      rejoinHistory.messages.length >= 2 &&
+      rejoinHistory.messages.some((m) => m.messageType === 'RX_NOTE'),
+      'Rejoining participant receives current session room-chat-history including Rx notes'
+    );
+
+    docSock.emit('session-ended', { roomId: smithId });
+    docSock.disconnect();
+    patSock.disconnect();
+
+    const chatEndRes = await request('POST', `/api/doctors/${smithId}/end-session`, {
+      durationSeconds: 120,
+      clinicalNotes: 'Reviewed fever symptoms via video + chat.',
+      prescribedRecommendations: 'Paracetamol 500mg SOS + Hydration 2L/day'
+    }, smithToken);
+    assert(chatEndRes.status === 200, 'Ended live chat consultation session cleanly');
+
+    const patRecords = await request('GET', `/api/doctors/patient-records/${aliceId}`, null, aliceToken);
+    const hasPersistedRxChat = Array.isArray(patRecords.data) && patRecords.data.some(
+      (s) => Array.isArray(s.chatMessages) && s.chatMessages.some((m) => m.messageType === 'RX_NOTE')
+    );
+    assert(
+      patRecords.status === 200 && hasPersistedRxChat,
+      'Completed LiveSession record in MongoDB persisted in-call Rx chat messages'
+    );
 
     console.log('\n=====================================================');
     console.log(`  Tests Completed: ${passed} PASSED, ${failed} FAILED  `);

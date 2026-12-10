@@ -189,6 +189,29 @@ const ByteMedCopilotDialog = ({
       if (data.isEmergency && data.safetyNotice) {
         setEmergencyBanner(data.safetyNotice);
       }
+      if (data.fallbackUsed && data.llmError) {
+        setAiStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                healthy: false,
+                status: 'DEGRADED',
+                lastError: data.llmError,
+              }
+            : prev
+        );
+      } else if (!data.fallbackUsed) {
+        setAiStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                healthy: true,
+                status: 'ONLINE',
+                lastError: null,
+              }
+            : prev
+        );
+      }
     } catch (err) {
       setErrorMsg(
         err?.response?.data?.error ||
@@ -332,22 +355,43 @@ const ByteMedCopilotDialog = ({
       <div className="flex flex-col space-y-3 text-slate-800">
         {/* Active AI Engine Status Pill */}
         {aiStatus && (
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px]">
-            <span className="font-semibold text-slate-600">
-              Copilot Engine:{' '}
-              <span className={aiStatus.cloudLlmEnabled ? 'text-emerald-700 font-bold' : 'text-slate-800 font-bold'}>
-                {aiStatus.model}
+          <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-600">
+                Copilot Engine:{' '}
+                <span
+                  className={
+                    aiStatus.cloudLlmEnabled && aiStatus.healthy !== false
+                      ? 'text-emerald-700 font-bold'
+                      : aiStatus.cloudLlmEnabled
+                      ? 'text-rose-700 font-bold'
+                      : 'text-slate-800 font-bold'
+                  }
+                >
+                  {aiStatus.model}
+                </span>
               </span>
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-full font-bold ${
-                aiStatus.cloudLlmEnabled
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-800'
-              }`}
-            >
-              {aiStatus.cloudLlmEnabled ? 'Cloud LLM Active' : 'Offline Clinical RAG'}
-            </span>
+              <span
+                className={`px-2 py-0.5 rounded-full font-bold ${
+                  aiStatus.cloudLlmEnabled && aiStatus.healthy !== false
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : aiStatus.cloudLlmEnabled
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {aiStatus.cloudLlmEnabled && aiStatus.healthy !== false
+                  ? 'Cloud LLM Active'
+                  : aiStatus.cloudLlmEnabled
+                  ? 'Cloud LLM Degraded (RAG Fallback)'
+                  : 'Offline Clinical RAG'}
+              </span>
+            </div>
+            {aiStatus.cloudLlmEnabled && aiStatus.healthy === false && aiStatus.lastError?.message && (
+              <div className="text-[10px] text-rose-700 font-medium truncate" title={aiStatus.lastError.message}>
+                Provider diagnostic: {aiStatus.lastError.status ? `HTTP ${aiStatus.lastError.status} — ` : ''}{aiStatus.lastError.message}
+              </div>
+            )}
           </div>
         )}
 

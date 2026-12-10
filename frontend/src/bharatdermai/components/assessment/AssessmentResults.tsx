@@ -312,7 +312,11 @@ export const AssessmentResults: React.FC<AssessmentResultsProps> = ({
       <section className="space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h3 className="text-lg font-extrabold text-slate-900">
-            {lang === 'hi' ? 'B. संभावित त्वचा स्थितियां (DEMO DATA)' : 'B. Possible Conditions'}
+            {lang === 'hi'
+              ? assessment.isDemoData
+                ? 'B. संभावित त्वचा स्थितियां (DEMO DATA)'
+                : 'B. संभावित त्वचा स्थितियां'
+              : 'B. Possible Conditions'}
           </h3>
           <span className="text-xs text-slate-500">
             {lang === 'hi'

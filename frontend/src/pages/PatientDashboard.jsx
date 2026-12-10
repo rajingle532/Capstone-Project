@@ -40,6 +40,7 @@ import {
   Camera,
   BookOpen,
   Flag,
+  Loader2,
 } from 'lucide-react';
 import { CategoryBadge, Modal } from '../components/ui';
 import ReportModal from '../components/ReportModal';
@@ -272,6 +273,9 @@ const PatientDashboard = () => {
   const [isListening, setIsListening] = useState(false);
   const [voiceData, setVoiceData] = useState(null);
   const speechRecognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const mediaChunksRef = useRef([]);
+  const mediaStreamRef = useRef(null);
 
   // UI accordion & tips states
   const [showTips, setShowTips] = useState(false);
@@ -323,7 +327,10 @@ const PatientDashboard = () => {
   // Live AI Routing & Urgency Preview (non-blocking)
   useEffect(() => {
     const cleanText = description.trim();
-    if (cleanText.length < 30) {
+    const imageObsList = attachedFiles
+      .map((f) => f.aiObservation || (!f.analyzing ? f.name : ''))
+      .filter(Boolean);
+    if (cleanText.length < 30 && !attachedFiles.some((f) => f.aiObservation)) {
       setTriagePreview(null);
       return;
     }
@@ -331,8 +338,8 @@ const PatientDashboard = () => {
     const timer = setTimeout(async () => {
       try {
         const { data } = await api.post('/queries/simulate-triage', {
-          description: cleanText,
-          imageObservations: attachedFiles.map((f) => f.name),
+          description: cleanText || imageObsList.join(' '),
+          imageObservations: imageObsList,
         });
         setTriagePreview(data || null);
       } catch {
@@ -413,18 +420,24 @@ const PatientDashboard = () => {
     };
   }, [selectedCategory]);
 
-  const handleToggleVoice = () => {
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore cleanup stop errors
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      speechRecognitionRef.current?.stop?.();
+    };
+  }, []);
+
+  const startBrowserSpeechFallback = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      toast.info('Voice input is supported in Google Chrome, Microsoft Edge, and Safari.');
-      return;
-    }
-
-    if (isListening) {
-      if (speechRecognitionRef.current) {
-        speechRecognitionRef.current.stop();
-      }
-      setIsListening(false);
+      toast.info('Microphone audio recording or SpeechRecognition is required for voice input.');
       return;
     }
 
@@ -436,7 +449,7 @@ const PatientDashboard = () => {
 
       recognition.onstart = () => {
         setIsListening(true);
-        toast.info('Microphone listening. Speak your symptoms clearly.');
+        toast.info('Browser voice dictation listening...');
       };
 
       recognition.onresult = (event) => {
@@ -444,12 +457,11 @@ const PatientDashboard = () => {
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           finalizedText += event.results[i][0].transcript;
         }
-
         const cleanSpeech = finalizedText.trim();
         if (cleanSpeech) {
           setVoiceData({
             transcript: cleanSpeech,
-            confidence: 0.94,
+            confidence: 0.9,
             audioUrl: 'browser_speech_dictation.webm',
             isEdited: false
           });
@@ -460,21 +472,101 @@ const PatientDashboard = () => {
         }
       };
 
-      recognition.onerror = (e) => {
-        console.warn('Voice dictation error:', e);
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
-
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
       speechRecognitionRef.current = recognition;
       recognition.start();
-    } catch (err) {
-      console.error('Voice dictation error:', err);
+    } catch {
       setIsListening(false);
     }
+  };
+
+  const handleToggleVoice = async () => {
+    if (isListening) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      if (speechRecognitionRef.current) {
+        speechRecognitionRef.current.stop();
+      }
+      setIsListening(false);
+      return;
+    }
+
+    if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaStreamRef.current = stream;
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        mediaChunksRef.current = [];
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            mediaChunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          mediaStreamRef.current = null;
+          setIsListening(false);
+
+          const blob = new Blob(mediaChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          if (blob.size < 400) return;
+
+          setTranscribingSample(true);
+          try {
+            const audioBase64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
+              reader.onerror = () => reject(new Error('Audio read failed'));
+              reader.readAsDataURL(blob);
+            });
+
+            const { data } = await api.post('/queries/transcribe-voice', {
+              audioBase64,
+              mimeType: recorder.mimeType || 'audio/webm',
+              language: 'auto'
+            });
+
+            if (data?.transcript) {
+              setVoiceData({
+                transcript: data.transcript,
+                confidence: data.confidence || 0.92,
+                audioUrl: data.audioUrl || 'patient_voice_recording.webm',
+                isEdited: false
+              });
+              setDescription((prev) => {
+                const cleanPrev = (prev || '').trim();
+                return cleanPrev ? `${cleanPrev} ${data.transcript}` : data.transcript;
+              });
+              toast.success(
+                `Transcribed via ${data.provider || 'Cloud STT'} (${Math.round((data.confidence || 0.92) * 100)}% conf)`
+              );
+            }
+          } catch (err) {
+            toast.error(err?.response?.data?.error || 'Could not transcribe voice recording.');
+          } finally {
+            setTranscribingSample(false);
+          }
+        };
+
+        mediaRecorderRef.current = recorder;
+        recorder.start();
+        setIsListening(true);
+        toast.info('Recording voice note (EN / HI / Hinglish)... Click again to transcribe.');
+        return;
+      } catch {
+        // Permission denied or device unavailable -> try browser speech fallback
+      }
+    }
+
+    startBrowserSpeechFallback();
   };
 
   const handleFileUpload = async (e) => {
@@ -483,20 +575,73 @@ const PatientDashboard = () => {
 
     try {
       const newAttachments = await Promise.all(
-        files.map(async (file) => {
+        files.map(async (file, idx) => {
           const dataUrl = await compressImageToDataUrl(file);
           return {
+            id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
             name: file.name,
             size: `${(file.size / 1024).toFixed(0)} KB`,
             url: dataUrl,
             dataUrl,
-            type: file.type,
+            type: file.type || 'image/jpeg',
+            analyzing: true,
+            aiObservation: '',
+            visionProvider: null,
+            visionUrgent: false,
+            visionCategory: '',
           };
         })
       );
 
       setAttachedFiles((prev) => [...prev, ...newAttachments]);
-      toast.success(`Attached ${files.length} diagnostic photo(s)`);
+      toast.success(`Attached ${files.length} diagnostic photo(s) — running AI visual triage...`);
+
+      const currentContext = description.trim();
+      await Promise.allSettled(
+        newAttachments.map(async (item) => {
+          try {
+            const { data } = await api.post('/ai/vision-triage', {
+              imageBase64: item.dataUrl,
+              mimeType: item.type,
+              filename: item.name,
+              contextText: currentContext,
+            });
+            setAttachedFiles((prev) =>
+              prev.map((f) =>
+                f.id === item.id
+                  ? {
+                      ...f,
+                      analyzing: false,
+                      aiObservation:
+                        data?.aiObservation ||
+                        'Attached by patient for visual clinical triage',
+                      visionProvider: data?.provider || 'offline-fallback',
+                      visionUrgent: Boolean(data?.isUrgent),
+                      visionCategory: data?.predictedCategory || '',
+                    }
+                  : f
+              )
+            );
+            if (data?.isUrgent) {
+              toast.warning(`AI visual screen flagged urgent findings in ${item.name}`);
+            }
+          } catch {
+            setAttachedFiles((prev) =>
+              prev.map((f) =>
+                f.id === item.id
+                  ? {
+                      ...f,
+                      analyzing: false,
+                      aiObservation: 'Attached by patient for visual clinical triage',
+                      visionProvider: 'offline-fallback',
+                      visionUrgent: false,
+                    }
+                  : f
+              )
+            );
+          }
+        })
+      );
     } catch {
       toast.error('Could not process selected photo. Please try another image.');
     }
@@ -544,7 +689,8 @@ const PatientDashboard = () => {
         images: attachedFiles.map((f) => ({
           url: f.dataUrl || f.url,
           label: f.name,
-          aiObservation: 'Attached by patient for visual clinical triage',
+          aiObservation:
+            f.aiObservation || 'Attached by patient for visual clinical triage',
         })),
       };
 
@@ -1224,25 +1370,51 @@ const PatientDashboard = () => {
                           <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
                             Attached diagnostic photos ({attachedFiles.length}):
                           </span>
-                          <div className="flex flex-wrap gap-2.5">
+                          <div className="flex flex-col gap-2">
                             {attachedFiles.map((file, idx) => (
                               <div
-                                key={idx}
-                                className="relative group flex items-center space-x-2.5 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs"
+                                key={file.id || idx}
+                                className="relative group flex items-start justify-between gap-2.5 bg-white px-3 py-2 rounded-xl border border-slate-200 text-xs"
                               >
-                                <img
-                                  src={file.url}
-                                  alt={file.name}
-                                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
-                                />
-                                <span className="font-medium text-slate-800 truncate max-w-[140px]">
-                                  {file.name}
-                                </span>
-                                <span className="text-slate-500 tabular-nums">({file.size})</span>
+                                <div className="flex items-start gap-2.5 min-w-0">
+                                  <img
+                                    src={file.url}
+                                    alt={file.name}
+                                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 mt-0.5"
+                                  />
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-semibold text-slate-800 truncate max-w-[180px]">
+                                        {file.name}
+                                      </span>
+                                      <span className="text-slate-500 tabular-nums">({file.size})</span>
+                                      {file.visionUrgent && (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px] uppercase">
+                                          <AlertTriangle className="w-2.5 h-2.5" /> Urgent
+                                        </span>
+                                      )}
+                                      {file.visionCategory && !file.analyzing && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-semibold text-[10px]">
+                                          {file.visionCategory}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {file.analyzing ? (
+                                      <p className="text-[11px] text-teal-700 flex items-center gap-1.5 font-medium">
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        Running AI visual triage...
+                                      </p>
+                                    ) : file.aiObservation ? (
+                                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                                        {file.aiObservation}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveFile(idx)}
-                                  className="text-slate-400 hover:text-rose-600 transition ml-1 cursor-pointer"
+                                  className="text-slate-400 hover:text-rose-600 transition ml-1 mt-0.5 cursor-pointer shrink-0"
                                   aria-label={`Remove photo ${file.name}`}
                                 >
                                   <X className="w-3.5 h-3.5" />
@@ -2627,6 +2799,19 @@ const ResponsesSection = ({ queryId }) => {
             </div>
 
             {/* Structured Advice Body */}
+            {(r.moderationStatus === 'FLAGGED' || r.aiEvaluation?.outcome === 'SAFETY_FLAG') && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs flex items-start space-x-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="block">Automated Clinical Safety Review Notice</strong>
+                  <span>
+                    {r.aiEvaluation?.evaluationSummary ||
+                      'This guidance was flagged by ByteMed AI safety evaluation and escalated to platform moderators.'}
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="space-y-3 pt-1">
               {parsed.summary && (
                 <div className="space-y-1">

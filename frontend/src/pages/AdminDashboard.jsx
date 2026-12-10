@@ -161,7 +161,8 @@ const AdminDashboard = () => {
                 {opsMetrics?.systemStatus || 'OPTIMAL_HEALTH'}
               </div>
               <div className="text-[11px] text-purple-200 mt-1">
-                AI Confidence: {Math.round((opsMetrics?.aiRouter?.avgConfidence || 0.91) * 100)}%
+                AI Confidence: {Math.round((opsMetrics?.aiRouter?.avgConfidence || 0.85) * 100)}% • LLM:{' '}
+                {opsMetrics?.aiRouter?.cloudLlm?.status || 'UNKNOWN'}
               </div>
             </div>
 
@@ -362,8 +363,10 @@ const AdminDashboard = () => {
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 mt-1">
-                          Reported by {mod.reporterId?.name || 'User'} ({mod.reporterId?.role || 'MEMBER'}) •{' '}
-                          {new Date(mod.createdAt).toLocaleString()}
+                          {mod.reporterType === 'AI_SYSTEM'
+                            ? `Auto-Flagged by ${mod.aiModelIdentifier || 'ByteMed AI Safety Guard'}`
+                            : `Reported by ${mod.reporterId?.name || 'User'} (${mod.reporterId?.role || 'MEMBER'})`}{' '}
+                          • {new Date(mod.createdAt).toLocaleString()}
                         </p>
                       </div>
                       <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">

@@ -7,7 +7,11 @@ const ModerationCaseSchema = new mongoose.Schema({
     required: true 
   },
   targetId: { type: mongoose.Schema.Types.ObjectId, required: true },
-  reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  reporterType: { type: String, enum: ['USER', 'AI_SYSTEM'], default: 'USER' },
+  reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false },
+  aiFlags: [{ type: String }],
+  aiSafetyScore: { type: Number },
+  aiModelIdentifier: { type: String, default: '' },
   
   // Specific healthcare nuance distinction per Doc 2 (Sec 13)
   reasonCategory: {

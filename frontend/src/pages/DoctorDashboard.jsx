@@ -77,6 +77,7 @@ const DoctorDashboard = () => {
   const [loadingSessions, setLoadingSessions] = useState(false);
 
   const [incomingCall, setIncomingCall] = useState(null);
+  const [activeSession, setActiveSession] = useState(null);
   const [callActionBusy, setCallActionBusy] = useState(false);
 
   const hasIncomingCall = Boolean(incomingCall);
@@ -227,11 +228,20 @@ const DoctorDashboard = () => {
 
     const pollIncomingCall = async () => {
       try {
-        const { data } = await api.get(`/doctors/${doctorId}/incoming-call`);
+        const [{ data }, activeRes] = await Promise.all([
+          api.get(`/doctors/${doctorId}/incoming-call`),
+          api.get(`/doctors/${doctorId}/active-session`).catch(() => ({ data: null }))
+        ]);
         if (data?.incoming && data?.session) {
           setIncomingCall(data.session);
+          setActiveSession(null);
         } else {
           setIncomingCall(null);
+          if (activeRes?.data?.active && activeRes.data.session?.status === 'IN_SESSION') {
+            setActiveSession(activeRes.data.session);
+          } else {
+            setActiveSession(null);
+          }
         }
       } catch {
         // Silent background poll
@@ -274,9 +284,38 @@ const DoctorDashboard = () => {
     return () => clearInterval(tick);
   }, [hasIncomingCall]);
 
+  const handleReleaseActiveSession = async () => {
+    setCallActionBusy(true);
+    try {
+      await api.post(`/doctors/${doctorId}/end-session`, {
+        durationSeconds: 0,
+        clinicalNotes: '',
+        prescribedRecommendations: ''
+      });
+      setActiveSession(null);
+      setIncomingCall(null);
+      setAvailability('AVAILABLE');
+      updateUser({ availability: 'AVAILABLE' });
+      toast.success('Consultation lock released. You are now AVAILABLE for patients.');
+      fetchSessions();
+    } catch {
+      try {
+        const { data } = await api.put(`/doctors/${doctorId}/availability`, { availability: 'AVAILABLE' });
+        setActiveSession(null);
+        setAvailability(data.availability || 'AVAILABLE');
+        updateUser({ availability: data.availability || 'AVAILABLE' });
+        toast.success('Telehealth status reset to AVAILABLE.');
+      } catch {
+        toast.error('Could not reset availability lock.');
+      }
+    } finally {
+      setCallActionBusy(false);
+    }
+  };
+
   const toggleAvailability = async () => {
-    if (availability === 'RESERVED') {
-      toast.info('Please respond to or wait out the active call request first.');
+    if (availability === 'RESERVED' && incomingCall) {
+      toast.info('Accept or decline the ringing consultation request first.');
       return;
     }
     setToggling(true);
@@ -284,6 +323,7 @@ const DoctorDashboard = () => {
     try {
       const { data } = await api.put(`/doctors/${doctorId}/availability`, { availability: newState });
       setAvailability(data.availability);
+      setActiveSession(null);
       if (data.availability === 'OFFLINE') setIncomingCall(null);
       updateUser({ availability: data.availability });
       toast.info(`Telehealth status set to ${data.availability}`);
@@ -526,6 +566,45 @@ const DoctorDashboard = () => {
               >
                 <Video className="w-4 h-4 text-emerald-600" />
                 <span>Accept &amp; Join Call</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ACTIVE / STUCK CONSULTATION RECOVERY BANNER */}
+        {!incomingCall && (activeSession || availability === 'RESERVED') && (
+          <div className="rounded-2xl p-4 sm:p-5 bg-gradient-to-r from-amber-50 to-purple-50 border border-amber-300 text-slate-900 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <Video className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-extrabold text-slate-900">
+                  {activeSession
+                    ? `Active Consultation with ${activeSession.patientId?.name || 'Patient'}`
+                    : 'Your Telehealth Room is Currently Reserved'}
+                </p>
+                <p className="text-xs text-slate-600">
+                  Rejoin the active video room or release this session lock to become Available for new patients.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate(activeSession?.roomUrl || `/room/${doctorId}`)}
+                className="px-3.5 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4920BF] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>Rejoin Room</span>
+              </button>
+              <button
+                type="button"
+                disabled={callActionBusy}
+                onClick={handleReleaseActiveSession}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              >
+                Release &amp; Go Available
               </button>
             </div>
           </div>

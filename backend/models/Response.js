@@ -20,7 +20,9 @@ const AiEvaluationSchema = new mongoose.Schema({
     default: 'HIGH_CONFIDENCE_POSITIVE'
   },
   flags: [{ type: String }],
-  modelIdentifier: { type: String, default: 'ByteMed-ClinicalEval-v1.4' },
+  modelIdentifier: { type: String, default: 'ByteMed-ClinicalEval-v2.0' },
+  evaluationSource: { type: String, default: 'HEURISTIC' },
+  evaluationError: { type: String, default: '' },
   evaluationSummary: { type: String, default: '' },
   evaluatedAt: { type: Date, default: Date.now }
 });

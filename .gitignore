@@ -30,11 +30,13 @@ ByteMed_Colab/dataverse_files/
 # Model weights and checkpoints
 *.pth
 *.pt
+*.npz
 *.bin
 *.h5
 *.onnx
 *.safetensors
 checkpoints/
+ml_service/weights/
 
 # Environment variables
 .env

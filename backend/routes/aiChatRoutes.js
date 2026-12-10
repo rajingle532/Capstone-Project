@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken } = require('../middleware/auth');
 const { analyzeQuery } = require('../services/aiService');
+const { generateChatCompletion, generateStructuredJson, getLlmStatus } = require('../services/llmClient');
 
 /**
  * Detect preferred response style: 'hi' (Devanagari Hindi), 'hinglish' (Roman Hindi), or 'en' (English).
@@ -230,42 +231,6 @@ function formatAssessmentForPrompt(assessmentContext) {
 }
 
 /**
- * Detect which Cloud LLM provider is configured via backend/.env
- */
-function getActiveLlmStatus() {
-  if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
-    return {
-      cloudLlmEnabled: true,
-      activeProvider: 'gemini',
-      model: process.env.GEMINI_MODEL || 'gemini-3-flash-preview',
-      supportsVision: true,
-    };
-  }
-  if (process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY.trim()) {
-    return {
-      cloudLlmEnabled: true,
-      activeProvider: 'openai',
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      supportsVision: true,
-    };
-  }
-  if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim()) {
-    return {
-      cloudLlmEnabled: true,
-      activeProvider: 'groq',
-      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
-      supportsVision: false,
-    };
-  }
-  return {
-    cloudLlmEnabled: false,
-    activeProvider: 'bytemed-clinical-rag',
-    model: 'ByteMed Clinical RAG + Safety v1',
-    supportsVision: false,
-  };
-}
-
-/**
  * Optional external LLM (Gemini, OpenAI, or Groq) call when API key is configured.
  * Strictly grounded by Layer-1 safety context, attached image (optional), and ByteMed role boundaries.
  */
@@ -297,142 +262,15 @@ async function callExternalClinicalLLM({
     `Attached Skin Assessment Context:\n${formatAssessmentForPrompt(assessmentContext)}`,
   ].join('\n');
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    const model = process.env.GEMINI_MODEL || 'gemini-3-flash-preview';
-    const recent = messages.slice(-10);
-    const contents = recent.map((m, idx) => {
-      const parts = [{ text: String(m.content || '') }];
-      const isLastUser = idx === recent.length - 1 && m.role !== 'assistant';
-      if (isLastUser && imageBase64) {
-        parts.push({
-          inlineData: {
-            mimeType: imageMimeType || 'image/jpeg',
-            data: imageBase64,
-          },
-        });
-      }
-      return {
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts,
-      };
-    });
-
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(
-        geminiKey
-      )}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
-          generationConfig: {
-            temperature: 0.35,
-            maxOutputTokens: 560,
-          },
-        }),
-        signal: AbortSignal.timeout(18000),
-      }
-    );
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (text) {
-        return { text, provider: 'gemini', model };
-      }
-    }
-  }
-
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  if (openaiKey) {
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-    const recent = messages.slice(-10);
-    const openaiMessages = [
-      { role: 'system', content: systemPrompt },
-      ...recent.map((m, idx) => {
-        const isLastUser = idx === recent.length - 1 && m.role !== 'assistant';
-        if (isLastUser && imageBase64) {
-          return {
-            role: 'user',
-            content: [
-              { type: 'text', text: String(m.content || '') },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${imageMimeType || 'image/jpeg'};base64,${imageBase64}` },
-              },
-            ],
-          };
-        }
-        return {
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: String(m.content || ''),
-        };
-      }),
-    ];
-
-    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${openaiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: openaiMessages,
-        temperature: 0.35,
-        max_tokens: 560,
-      }),
-      signal: AbortSignal.timeout(18000),
-    });
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) {
-        return { text, provider: 'openai', model };
-      }
-    }
-  }
-
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey) {
-    const model = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
-    const groqMessages = [
-      { role: 'system', content: systemPrompt },
-      ...messages.slice(-10).map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: String(m.content || ''),
-      })),
-    ];
-
-    const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: groqMessages,
-        temperature: 0.35,
-        max_tokens: 560,
-      }),
-      signal: AbortSignal.timeout(18000),
-    });
-
-    if (resp.ok) {
-      const data = await resp.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (text) {
-        return { text, provider: 'groq', model };
-      }
-    }
-  }
-
-  return null;
+  return await generateChatCompletion({
+    systemPrompt,
+    messages,
+    imageBase64,
+    imageMimeType,
+    temperature: 0.35,
+    maxTokens: 900,
+    timeoutMs: 20000,
+  });
 }
 
 /**
@@ -739,10 +577,23 @@ function buildClinicalRagReply({ latestUserText, userMessages, slots, triageResu
 
 /**
  * GET /api/ai/status
- * Reports whether external Cloud LLM (Gemini / OpenAI / Groq) is active or running offline Clinical RAG.
+ * Probes configured Cloud LLM and honestly surfaces availability, errors, and runtime metrics.
  */
-router.get('/status', (req, res) => {
-  return res.json(getActiveLlmStatus());
+router.get('/status', async (req, res) => {
+  try {
+    const forceProbe = req.query.probe === 'true';
+    const status = await getLlmStatus({ probe: forceProbe });
+    return res.json(status);
+  } catch (err) {
+    return res.status(500).json({
+      cloudLlmEnabled: false,
+      healthy: false,
+      status: 'ERROR',
+      activeProvider: 'bytemed-clinical-rag',
+      model: 'ByteMed Clinical RAG + Safety v1',
+      lastError: { message: err.message, at: new Date().toISOString() },
+    });
+  }
 });
 
 /**
@@ -808,6 +659,7 @@ router.post('/chat', authenticateToken, async (req, res) => {
 
     // Layer 2: Try external LLM if API key configured (never blocks if offline/unconfigured)
     let llmResult = null;
+    let llmError = null;
     try {
       llmResult = await callExternalClinicalLLM({
         messages: sanitizedMessages,
@@ -818,6 +670,11 @@ router.post('/chat', authenticateToken, async (req, res) => {
         imageMimeType,
       });
     } catch (llmErr) {
+      llmError = {
+        status: llmErr.status || null,
+        message: llmErr.message || 'External LLM request failed',
+        providerErrors: llmErr.providerErrors || undefined,
+      };
       console.warn('[AI Copilot] External LLM fallback:', llmErr.message);
     }
 
@@ -846,10 +703,175 @@ router.post('/chat', authenticateToken, async (req, res) => {
       draftInquiry,
       provider: llmResult?.provider || 'bytemed-clinical-rag',
       model: llmResult?.model || 'ByteMed Clinical RAG + Safety v1',
+      fallbackUsed: Boolean(!llmResult),
+      llmError,
     });
   } catch (error) {
     console.error('[AI Copilot Error]:', error);
     return res.status(500).json({ error: 'Unable to generate clinical copilot response right now.' });
+  }
+});
+
+const VISION_CATEGORIES = new Set([
+  'General Medicine',
+  'Cardiology',
+  'Dermatology',
+  'Neurology',
+  'Orthopedics',
+  'Pediatrics',
+  'Psychiatry',
+  'Gastroenterology',
+  'Pulmonology',
+  'Endocrinology',
+  'Ophthalmology',
+]);
+
+// POST /api/ai/vision-triage — Preliminary multimodal triage note for uploaded patient photos
+router.post('/vision-triage', authenticateToken, async (req, res) => {
+  try {
+    const { imageBase64, mimeType, filename = 'photo.jpg', contextText = '' } = req.body || {};
+    const rawStr = String(imageBase64 || '').trim();
+    const dataUrlMatch = rawStr.match(/^data:([^;]+);base64,(.+)$/s);
+    const cleanMime = String(mimeType || (dataUrlMatch ? dataUrlMatch[1] : 'image/jpeg'))
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const cleanB64 = (dataUrlMatch ? dataUrlMatch[2] : rawStr).replace(/\s+/g, '');
+
+    if (!cleanB64 || cleanB64.length < 32) {
+      return res.status(400).json({ error: 'Valid base64 image payload is required.' });
+    }
+    if (cleanB64.length > 6_000_000) {
+      return res.status(400).json({ error: 'Image payload too large (max ~4.5 MB).' });
+    }
+    if (!cleanMime.startsWith('image/')) {
+      return res.status(400).json({ error: 'Uploaded file must be an image.' });
+    }
+
+    const cleanContext = String(contextText || '').slice(0, 600).trim();
+    const cleanFilename = String(filename || 'photo.jpg').slice(0, 120);
+
+    // Layer A: Fast check against dedicated BharatDerm Swin-CBM microservice when online & skin-relevant
+    const isNonSkinDoc = /\b(lab|report|blood|cbc|x-ray|xray|ecg|ekg|prescription|rx|mri|ct)\b/i.test(cleanContext);
+    if (!isNonSkinDoc && typeof fetch === 'function' && typeof FormData !== 'undefined' && typeof Blob !== 'undefined') {
+      const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+      try {
+        const form = new FormData();
+        form.append('file', new Blob([Buffer.from(cleanB64, 'base64')], { type: cleanMime }), cleanFilename);
+        const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (mlRes.ok) {
+          const mlData = await mlRes.json();
+          const topCond = Array.isArray(mlData?.possibleConditions) ? mlData.possibleConditions[0] : null;
+          const topMainProb = Number(Object.values(mlData?.mainClassProbabilities || {})[0] || 0);
+          if (
+            mlData?.status === 'Completed' &&
+            topCond &&
+            (topCond.confidenceLabel === 'High Signal' || topMainProb >= 0.55)
+          ) {
+            const concepts = Array.isArray(mlData.topConcepts)
+              ? mlData.topConcepts
+                  .map((c) => (typeof c === 'string' ? c : c.name || c.concept || '').replace(/^Descriptor_/, ''))
+                  .filter(Boolean)
+                  .slice(0, 4)
+                  .join(', ')
+              : '';
+            const signalText = topCond.confidenceScoreText || topCond.confidenceLabel || `${Math.round(topMainProb * 100)}% score`;
+            const condName = topCond.name || topCond.condition || 'skin finding';
+            const aiObservation = `Visual derm pre-screen suggests ${condName} (${signalText})${concepts ? `; observed features: ${concepts}` : ''}. Clinician verification required.`;
+            return res.json({
+              aiObservation,
+              predictedCategory: 'Dermatology',
+              isUrgent: Boolean(mlData.isEmergencyOverride),
+              imageQuality: mlData.imageQuality || 'Adequate',
+              confidenceScore: Math.min(0.95, Math.max(0.4, topMainProb || 0.75)),
+              provider: 'bharatderm-swin-cbm',
+              model: mlData.modelName || 'Swin-CBM',
+              analyzed: true,
+            });
+          }
+        }
+      } catch (_) {
+        // Dedicated ML service offline or unreachable; fall through to Multimodal Cloud LLM
+      }
+    }
+
+    // Layer B: Multimodal Cloud LLM (Gemini Vision / GPT-4o-mini Vision)
+    let llmError = null;
+    try {
+      const systemPrompt = [
+        'You are a clinical visual triage assistant helping physicians pre-screen patient-uploaded images',
+        '(skin lesions/rashes, wounds, eye/throat photos, swellings, lab reports, or prescriptions).',
+        'Never issue a definitive diagnosis. Describe only visible features objectively in 1-2 concise clinical sentences.',
+        'Return strict JSON with keys:',
+        '- aiObservation (string, 1-2 sentences summarizing visual findings or unreadable/non-clinical image note)',
+        '- predictedCategory (one of: General Medicine, Cardiology, Dermatology, Neurology, Orthopedics, Pediatrics, Psychiatry, Gastroenterology, Pulmonology, Endocrinology, Ophthalmology)',
+        '- isUrgent (boolean: true only for acute red-flag visual signs like severe bleeding, deep burn, necrotic tissue, airway/facial swelling, critical lab value, or ocular trauma)',
+        '- imageQuality (one of: Good, Fair, Poor)',
+        '- confidenceScore (number between 0.1 and 0.95)',
+      ].join(' ');
+
+      const userPrompt = [
+        `Inspect this patient image (filename: ${cleanFilename}).`,
+        cleanContext ? `Patient symptom context: ${cleanContext}` : 'No extra text context provided.',
+        'Provide a concise clinical observation note for the triaging doctor.',
+      ].join(' ');
+
+      const result = await generateStructuredJson({
+        systemPrompt,
+        userPrompt,
+        imageBase64: cleanB64,
+        imageMimeType: cleanMime,
+        temperature: 0.15,
+        maxTokens: 450,
+        timeoutMs: 16000,
+      });
+
+      if (result?.data && typeof result.data.aiObservation === 'string' && result.data.aiObservation.trim()) {
+        const rawCat = String(result.data.predictedCategory || '').trim();
+        const predictedCategory = VISION_CATEGORIES.has(rawCat) ? rawCat : 'General Medicine';
+        const rawQuality = String(result.data.imageQuality || 'Fair').trim();
+        const imageQuality = ['Good', 'Fair', 'Poor'].includes(rawQuality) ? rawQuality : 'Fair';
+        const confNum = Number(result.data.confidenceScore);
+        const confidenceScore = Number.isFinite(confNum)
+          ? Math.min(0.95, Math.max(0.1, Number(confNum.toFixed(2))))
+          : 0.72;
+
+        return res.json({
+          aiObservation: result.data.aiObservation.trim().slice(0, 500),
+          predictedCategory,
+          isUrgent: Boolean(result.data.isUrgent),
+          imageQuality,
+          confidenceScore,
+          provider: result.provider,
+          model: result.model,
+          analyzed: true,
+        });
+      }
+    } catch (err) {
+      llmError = err;
+      console.warn('[Vision Triage LLM Fallback]:', err.message);
+    }
+
+    // Layer C: Deterministic safe offline fallback
+    const localTriage = analyzeQuery({ description: cleanContext || cleanFilename });
+    return res.json({
+      aiObservation: 'Attached by patient for visual clinical triage (automated vision unavailable — clinician review needed).',
+      predictedCategory: localTriage.predictedCategory,
+      isUrgent: Boolean(localTriage.isEmergency),
+      imageQuality: 'Pending Review',
+      confidenceScore: localTriage.confidenceScore || 0.5,
+      provider: 'offline-fallback',
+      model: null,
+      analyzed: false,
+      fallbackReason: llmError ? llmError.message : 'No multimodal vision provider configured',
+    });
+  } catch (error) {
+    console.error('[Vision Triage Error]:', error);
+    return res.status(500).json({ error: 'Unable to analyze uploaded image.' });
   }
 });
 
