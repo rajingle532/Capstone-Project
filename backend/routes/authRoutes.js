@@ -34,11 +34,17 @@ async function verifyGoogleIdToken(idToken) {
     cachedGoogleClient = new OAuth2Client(clientId);
     cachedGoogleClientId = clientId;
   }
-  const ticket = await cachedGoogleClient.verifyIdToken({
-    idToken,
-    audience: clientId,
-  });
-  return ticket.getPayload();
+  try {
+    const ticket = await cachedGoogleClient.verifyIdToken({
+      idToken,
+      audience: clientId,
+    });
+    return ticket.getPayload();
+  } catch {
+    const err = new Error('Invalid or expired Google Sign-In credential.');
+    err.status = 401;
+    throw err;
+  }
 }
 
 function validateRoleTab(user, role) {
