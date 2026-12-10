@@ -47,9 +47,8 @@ import { CategoryBadge, Modal } from '../components/ui';
 import ReportModal from '../components/ReportModal';
 import ByteMedCopilotModal from '../components/ByteMedCopilotModal';
 
-import doctorFemaleImg from '../assets/doctor_female_transparent.png';
-import doctorMaleImg from '../assets/doctor.png';
-import doctorHeroImg from '../assets/doctor_hero.png';
+import doctorFemaleImg from '../assets/doctor_female_transparent.webp';
+import doctorMaleImg from '../assets/doctor.webp';
 
 const CATEGORIES = [
   'All',
@@ -1768,7 +1767,7 @@ const PatientDashboard = () => {
                     <div className="p-5 rounded-2xl bg-[#F8F9FE] border border-purple-200/70 space-y-4">
                       <div className="flex items-start space-x-4">
                         <img
-                          src={doctorFemaleImg || doctorHeroImg}
+                          src={doctorFemaleImg}
                           alt={`Dr. ${activeDoctor.name}`}
                           className="w-16 h-16 rounded-2xl object-cover bg-purple-100 border border-purple-200 shrink-0"
                           onError={(e) => {
@@ -2338,7 +2337,7 @@ const PatientDashboard = () => {
                 <div className="space-y-3.5">
                   <div className="flex items-start space-x-3.5">
                     <img
-                      src={doctorFemaleImg || doctorHeroImg}
+                      src={doctorFemaleImg}
                       alt={`Dr. ${activeDoctor.name}`}
                       className="w-16 h-16 rounded-2xl object-cover bg-purple-100 border border-purple-200 shrink-0"
                       onError={(e) => {
@@ -2766,7 +2765,7 @@ const PatientDashboard = () => {
           <div className="space-y-4 text-slate-800 text-xs sm:text-sm">
             <div className="flex items-center space-x-4 p-4 rounded-xl bg-purple-50 border border-purple-200">
               <img
-                src={doctorFemaleImg || doctorHeroImg}
+                src={doctorFemaleImg}
                 alt={`Dr. ${selectedDoctorProfile.name}`}
                 className="w-16 h-16 rounded-2xl object-cover bg-white border border-purple-200"
               />

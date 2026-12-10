@@ -21,33 +21,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import doctorImg from '../assets/doctor.webp';
-
-const DEMO_ACCOUNTS = [
-  {
-    role: 'PATIENT',
-    label: 'Patient Alice',
-    email: 'patient.alice@bytemed.com',
-    pass: 'password123',
-  },
-  {
-    role: 'DOCTOR',
-    label: 'Dr. Smith (Master)',
-    email: 'doctor.smith@bytemed.com',
-    pass: 'password123',
-  },
-  {
-    role: 'DOCTOR',
-    label: 'Dr. Connor (Pending)',
-    email: 'doctor.pending@bytemed.com',
-    pass: 'password123',
-  },
-  {
-    role: 'ADMIN',
-    label: 'Admin Sarah (Ops)',
-    email: 'admin@bytemed.com',
-    pass: 'admin123',
-  },
-];
+import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 
 const FEATURES = [
   {
@@ -117,10 +91,10 @@ const Login = () => {
 
   const handleDemoFill = (acc) => {
     setEmail(acc.email);
-    setPassword(acc.pass);
-    setRole(acc.role);
+    setPassword(acc.password);
+    setRole(acc.role === 'ADMIN' ? 'PATIENT' : acc.role);
     setError('');
-    toast.info(`Filled credentials for ${acc.label}`);
+    toast.info(`Filled credentials for ${acc.loginLabel || acc.label}`);
   };
 
   return (
@@ -602,7 +576,13 @@ const Login = () => {
 
                     <button
                       type="button"
-                      onClick={() => toast.info('Use Quick Test Credentials below or password123.')}
+                      onClick={() =>
+                        toast.info(
+                          DEMO_MODE_ENABLED
+                            ? 'Use Dev quick login below to prefill local prototype credentials.'
+                            : 'Please contact your ByteMed administrator for credential assistance.'
+                        )
+                      }
                       className="min-h-[2.75rem] px-[0.25rem] inline-flex items-center text-[#6d28d9] hover:text-[#4c1d95] hover:underline font-semibold cursor-pointer rounded-[0.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
                     >
                       Forgot password?
@@ -656,8 +636,8 @@ const Login = () => {
                 </div>
               </div>
 
-              {/* Subtle Collapsible Pill Below Card (~12-16px margin-top, clear of footer, dev only) */}
-              {import.meta.env.DEV && (
+              {/* Subtle Collapsible Pill Below Card (~12-16px margin-top, clear of footer, demo/dev only) */}
+              {DEMO_MODE_ENABLED && DEMO_ACCOUNTS.length > 0 && (
                 <details className="bm-dev-quick mt-[0.875rem] mb-[0.25rem] w-fit mx-auto group rounded-full border border-purple-200/80 bg-white/95 backdrop-blur-xs px-[1rem] shadow-xs text-center">
                   <summary className="list-none min-h-[2.75rem] inline-flex items-center justify-center gap-[0.375rem] text-[0.875rem] font-semibold text-slate-700 hover:text-[#6d28d9] cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9] rounded-full">
                     <span>Dev quick login</span>
@@ -671,7 +651,7 @@ const Login = () => {
                         onClick={() => handleDemoFill(acc)}
                         className="min-h-[2.75rem] px-[0.875rem] rounded-full bg-white hover:bg-purple-50 border border-purple-300 text-[#6d28d9] text-[0.875rem] font-semibold transition-colors cursor-pointer shadow-2xs inline-flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
                       >
-                        {acc.label}
+                        {acc.loginLabel || acc.label}
                       </button>
                     ))}
                   </div>

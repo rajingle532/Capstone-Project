@@ -28,7 +28,7 @@ function createRateLimiter({ windowMs = 60000, max = 100, message = 'Too many re
 
   return function rateLimitMiddleware(req, res, next) {
     const clientIp =
-      req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+      req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() ||
       req.socket?.remoteAddress ||
       req.ip ||
       'unknown';

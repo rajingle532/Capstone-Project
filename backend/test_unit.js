@@ -1,0 +1,154 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { resolveJwtSecret } = require('./middleware/auth');
+const { securityHeaders, createRateLimiter } = require('./middleware/security');
+const { analyzeQuery, evaluateDoctorResponseSync } = require('./services/aiService');
+const { resolveRank, RANKS } = require('./services/reputationService');
+const { getLlmStatus } = require('./services/llmClient');
+
+test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevSecret = process.env.JWT_SECRET;
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.JWT_SECRET = 'bytemed_secret_key';
+    assert.throws(() => resolveJwtSecret(), /CRITICAL SECURITY ERROR/);
+
+    delete process.env.JWT_SECRET;
+    assert.throws(() => resolveJwtSecret(), /CRITICAL SECURITY ERROR/);
+
+    process.env.JWT_SECRET = 'super_secure_production_random_key_256bit';
+    assert.equal(resolveJwtSecret(), 'super_secure_production_random_key_256bit');
+
+    process.env.NODE_ENV = 'development';
+    delete process.env.JWT_SECRET;
+    assert.equal(resolveJwtSecret(), 'bytemed_secret_key');
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+    if (prevSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = prevSecret;
+  }
+});
+
+test('securityHeaders sets hardening headers cleanly', () => {
+  const headers = {};
+  let nextCalled = false;
+  const res = {
+    setHeader(key, value) {
+      headers[key] = value;
+    },
+  };
+  securityHeaders({}, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+  assert.equal(headers['X-Frame-Options'], 'DENY');
+  assert.equal(headers['Referrer-Policy'], 'strict-origin-when-cross-origin');
+});
+
+test('createRateLimiter enforces max requests per client IP and returns 429 on overflow', () => {
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 2, message: 'Rate exceeded' });
+  const req = { headers: {}, ip: '10.0.0.42', socket: { remoteAddress: '10.0.0.42' } };
+
+  const invoke = () => {
+    let statusCode = 200;
+    let body = null;
+    let nextCalled = false;
+    const headers = {};
+    const res = {
+      setHeader(k, v) {
+        headers[k] = v;
+      },
+      status(code) {
+        statusCode = code;
+        return res;
+      },
+      json(payload) {
+        body = payload;
+        return res;
+      },
+    };
+    limiter(req, res, () => {
+      nextCalled = true;
+    });
+    return { statusCode, body, nextCalled, headers };
+  };
+
+  const first = invoke();
+  const second = invoke();
+  const third = invoke();
+
+  assert.equal(first.nextCalled, true);
+  assert.equal(second.nextCalled, true);
+  assert.equal(third.nextCalled, false);
+  assert.equal(third.statusCode, 429);
+  assert.equal(third.body?.message, 'Rate exceeded');
+});
+
+test('analyzeQuery escalates emergency cardiac red flags and routes skin inquiries', () => {
+  const emergency = analyzeQuery({
+    description: 'Severe crushing chest pain radiating to left arm with shortness of breath',
+  });
+  assert.equal(emergency.isEmergency, true);
+  assert.equal(emergency.urgencyLevel, 'CRITICAL_EMERGENCY');
+  assert.equal(emergency.predictedCategory, 'Cardiology');
+
+  const derm = analyzeQuery({
+    description: 'Itchy scaly rash on forearm for 4 days',
+    imageObservations: ['annular erythematous plaque with scaly border'],
+  });
+  assert.equal(derm.isEmergency, false);
+  assert.equal(derm.urgencyLevel, 'NORMAL');
+  assert.equal(derm.predictedCategory, 'Dermatology');
+});
+
+test('evaluateDoctorResponseSync flags dangerous claims as SAFETY_FLAG and rewards clinical empathy', () => {
+  const unsafe = evaluateDoctorResponseSync(
+    'Skin rash on arm',
+    'This is a 100% guaranteed cure. Stop taking all prescriptions and drink bleach.'
+  );
+  assert.equal(unsafe.outcome, 'SAFETY_FLAG');
+  assert.ok(Array.isArray(unsafe.flags) && unsafe.flags.length > 0);
+  assert.ok(unsafe.safety < 70);
+
+  const safe = evaluateDoctorResponseSync(
+    'Persistent itchy scaly circular skin rash on forearm for one week',
+    'Based on your circular scaly rash on the forearm, consider a superficial fungal tinea infection or eczema flare. Avoid steroid creams until examined by a dermatologist. Seek prompt medical attention if warmth, fever, or spreading redness occurs. Clinical evaluation is needed to confirm.'
+  );
+  assert.equal(safe.outcome, 'HIGH_CONFIDENCE_POSITIVE');
+  assert.ok(safe.compositeScore >= 70);
+  assert.ok(safe.safety >= 80);
+});
+
+test('resolveRank accurately maps scores across all 8 ByteMed Plus Rank tiers', () => {
+  assert.equal(RANKS.length, 8);
+  assert.equal(resolveRank(0).rank, 1);
+  assert.equal(resolveRank(0).name, 'Plus 1 (+)');
+  assert.equal(resolveRank(500).rank, 3);
+  assert.equal(resolveRank(3300).rank, 8);
+  assert.equal(resolveRank(9999).name, 'Plus 8 (++++++++)');
+});
+
+test('getLlmStatus returns structured status & offline fallback cleanly when unconfigured', async () => {
+  const prevGemini = process.env.GEMINI_API_KEY;
+  const prevOpenai = process.env.OPENAI_API_KEY;
+  const prevGroq = process.env.GROQ_API_KEY;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.GROQ_API_KEY;
+
+    const status = await getLlmStatus({ probe: false });
+    assert.equal(status.cloudLlmEnabled, false);
+    assert.equal(status.status, 'OFFLINE_RAG_ONLY');
+    assert.ok(Array.isArray(status.configuredProviders));
+    assert.ok(status.metrics && typeof status.metrics.totalCalls === 'number');
+  } finally {
+    if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+    if (prevOpenai !== undefined) process.env.OPENAI_API_KEY = prevOpenai;
+    if (prevGroq !== undefined) process.env.GROQ_API_KEY = prevGroq;
+  }
+});

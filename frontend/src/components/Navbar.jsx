@@ -11,53 +11,14 @@ import {
 } from 'lucide-react';
 import RankBadge from './ui/RankBadge';
 import { parseRankLevel } from './ui/rankUtils';
+import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 
-const DEMO_ACCOUNTS = [
-  {
-    role: 'PATIENT',
-    name: 'Alice Johnson',
-    email: 'patient.alice@bytemed.com',
-    password: 'password123',
-    label: 'Patient Alice',
-    badge: 'Patient',
-    desc: 'Ask inquiries & book live consults',
-    icon: UserCheck,
-    color: 'text-cyan-400'
-  },
-  {
-    role: 'DOCTOR',
-    name: 'Dr. Eleanor Smith',
-    email: 'doctor.smith@bytemed.com',
-    password: 'password123',
-    label: 'Dr. Smith',
-    badge: 'Plus 8 Master',
-    desc: 'Verified Doctor, Live Available',
-    icon: Stethoscope,
-    color: 'text-amber-400'
-  },
-  {
-    role: 'DOCTOR',
-    name: 'Dr. Sarah Connor',
-    email: 'doctor.pending@bytemed.com',
-    password: 'password123',
-    label: 'Dr. Connor',
-    badge: 'Pending Review',
-    desc: 'Simulate Admin verification pipeline',
-    icon: Clock,
-    color: 'text-indigo-400'
-  },
-  {
-    role: 'ADMIN',
-    name: 'Admin Sarah',
-    email: 'admin@bytemed.com',
-    password: 'admin123',
-    label: 'Admin Ops',
-    badge: 'Trust & Safety',
-    desc: 'Verify doctors & moderate reports',
-    icon: ShieldCheck,
-    color: 'text-emerald-400'
-  }
-];
+const DEMO_ICON_MAP = {
+  patient: UserCheck,
+  doctor: Stethoscope,
+  pending: Clock,
+  admin: ShieldCheck,
+};
 
 const Navbar = () => {
   const { user, login, logout } = useContext(AuthContext);
@@ -574,53 +535,55 @@ const Navbar = () => {
                     </div>
                   )}
 
-                  {/* One-Click Demo Role Switcher */}
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between text-slate-500">
-                      <span>Quick-Switch Role</span>
-                      <span className="text-xs font-medium text-[#5B2BE0]">Demo Sandbox</span>
-                    </div>
+                  {/* One-Click Demo Role Switcher (Dev / explicit demo showcase builds only) */}
+                  {DEMO_MODE_ENABLED && DEMO_ACCOUNTS.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between text-slate-500">
+                        <span>Quick-Switch Role</span>
+                        <span className="text-xs font-medium text-[#5B2BE0]">Demo Sandbox</span>
+                      </div>
 
-                    <div className="space-y-1.5">
-                      {DEMO_ACCOUNTS.map(acc => {
-                        const isCurrent = user.email === acc.email;
-                        const Icon = acc.icon;
+                      <div className="space-y-1.5">
+                        {DEMO_ACCOUNTS.map(acc => {
+                          const isCurrent = user.email === acc.email;
+                          const Icon = DEMO_ICON_MAP[acc.iconType] || User;
 
-                        return (
-                          <button
-                            key={acc.email}
-                            disabled={switching || isCurrent}
-                            onClick={() => handleSwitchAccount(acc)}
-                            className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer ${
-                              isCurrent
-                                ? 'bg-purple-50 border border-purple-200 text-[#5B2BE0] font-semibold'
-                                : 'bg-slate-50 hover:bg-purple-50/60 border border-slate-200 text-slate-700 hover:border-purple-200'
-                            }`}
-                          >
-                            <div className="flex items-center space-x-2.5 min-w-0">
-                              <Icon className={`w-4 h-4 flex-shrink-0 ${
-                                isCurrent ? 'text-[#5B2BE0]' : 'text-slate-500'
-                              }`} />
-                              <div className="truncate">
-                                <div className="font-semibold truncate">{acc.label}</div>
-                                <div className="text-xs truncate text-slate-500">{acc.desc}</div>
+                          return (
+                            <button
+                              key={acc.email}
+                              disabled={switching || isCurrent}
+                              onClick={() => handleSwitchAccount(acc)}
+                              className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-purple-50 border border-purple-200 text-[#5B2BE0] font-semibold'
+                                  : 'bg-slate-50 hover:bg-purple-50/60 border border-slate-200 text-slate-700 hover:border-purple-200'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <Icon className={`w-4 h-4 flex-shrink-0 ${
+                                  isCurrent ? 'text-[#5B2BE0]' : 'text-slate-500'
+                                }`} />
+                                <div className="truncate">
+                                  <div className="font-semibold truncate">{acc.label}</div>
+                                  <div className="text-xs truncate text-slate-500">{acc.desc}</div>
+                                </div>
                               </div>
-                            </div>
 
-                            {isCurrent ? (
-                              <span className="text-xs font-bold px-2 py-0.5 rounded border text-[#5B2BE0] bg-white border-purple-200">
-                                Active
-                              </span>
-                            ) : (
-                              <span className="text-xs font-medium text-slate-500">
-                                Switch
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                              {isCurrent ? (
+                                <span className="text-xs font-bold px-2 py-0.5 rounded border text-[#5B2BE0] bg-white border-purple-200">
+                                  Active
+                                </span>
+                              ) : (
+                                <span className="text-xs font-medium text-slate-500">
+                                  Switch
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Sign Out Button */}
                   <div className="pt-2 border-t border-slate-100">
