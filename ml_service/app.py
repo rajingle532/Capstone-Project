@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import urllib.request
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
@@ -255,15 +256,76 @@ CONDITION_KB = [
 ]
 
 _MODEL_STATE: Optional[Dict[str, Any]] = None
+_AUTO_DOWNLOAD_ATTEMPTED: bool = False
+DEFAULT_WEIGHTS_URL = os.environ.get(
+    "BYTEMED_CKPT_URL",
+    "https://github.com/rajingle532/Capstone-Project/releases/download/v1.0-weights/CBM_ByteMed_finetuned.pth",
+)
+
+
+def _is_valid_checkpoint(path: str) -> bool:
+    """Checks that checkpoint exists and is a real binary model (>5 MB), not a Git LFS pointer."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 5_000_000
+    except OSError:
+        return False
+
+
+def _try_download_finetuned_weights() -> bool:
+    """Attempts a one-time download of the hosted Swin-CBM checkpoint when missing locally."""
+    global _AUTO_DOWNLOAD_ATTEMPTED
+    if _AUTO_DOWNLOAD_ATTEMPTED:
+        return False
+    _AUTO_DOWNLOAD_ATTEMPTED = True
+
+    if os.environ.get("BYTEMED_AUTO_DOWNLOAD_WEIGHTS", "true").lower() == "false":
+        return False
+
+    os.makedirs(os.path.dirname(FINETUNED_CKPT_PATH), exist_ok=True)
+    part_path = FINETUNED_CKPT_PATH + ".part"
+    try:
+        print(f"[ByteMed ML] Local checkpoint not found; downloading Swin-CBM weights from {DEFAULT_WEIGHTS_URL}...")
+        req = urllib.request.Request(
+            DEFAULT_WEIGHTS_URL,
+            headers={"User-Agent": "ByteMed-ML-Service/1.1"},
+        )
+        with urllib.request.urlopen(req, timeout=180) as resp, open(part_path, "wb") as out_f:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                out_f.write(chunk)
+        if _is_valid_checkpoint(part_path):
+            os.replace(part_path, FINETUNED_CKPT_PATH)
+            print(f"[ByteMed ML] Downloaded Swin-CBM weights cleanly to {FINETUNED_CKPT_PATH}")
+            return True
+    except Exception as exc:
+        print(f"[ByteMed ML] Automatic weight download unavailable: {exc}")
+    finally:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+    return False
 
 
 def get_model_state() -> Dict[str, Any]:
     global _MODEL_STATE
     if _MODEL_STATE is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        ckpt = FINETUNED_CKPT_PATH if os.path.exists(FINETUNED_CKPT_PATH) else DEFAULT_CBM_TYPE2_CKPT
-        if not os.path.exists(ckpt):
-            raise FileNotFoundError(f"No dermatology checkpoint found at {ckpt}")
+        if _is_valid_checkpoint(FINETUNED_CKPT_PATH):
+            ckpt = FINETUNED_CKPT_PATH
+        elif _is_valid_checkpoint(DEFAULT_CBM_TYPE2_CKPT):
+            ckpt = DEFAULT_CBM_TYPE2_CKPT
+        elif _try_download_finetuned_weights() and _is_valid_checkpoint(FINETUNED_CKPT_PATH):
+            ckpt = FINETUNED_CKPT_PATH
+        else:
+            raise FileNotFoundError(
+                "No valid Swin-CBM checkpoint found locally. Place CBM_ByteMed_finetuned.pth at "
+                f"{FINETUNED_CKPT_PATH} (or CBM_SC_MC_type2.pth at {DEFAULT_CBM_TYPE2_CKPT}), "
+                f"or set BYTEMED_CKPT_URL / publish release asset at {DEFAULT_WEIGHTS_URL}."
+            )
         _MODEL_STATE = load_cbm_bundle(ckpt, device)
         _MODEL_STATE["device"] = device
         _MODEL_STATE["transform"] = get_val_transform()
@@ -514,7 +576,15 @@ def generate_cbm_saliency_overlay(
 
 @app.get("/health")
 def health():
-    state = get_model_state()
+    try:
+        state = get_model_state()
+    except FileNotFoundError as exc:
+        return {
+            "status": "OFFLINE",
+            "error": str(exc),
+            "expectedPaths": [FINETUNED_CKPT_PATH, DEFAULT_CBM_TYPE2_CKPT],
+            "downloadUrl": DEFAULT_WEIGHTS_URL,
+        }
     return {
         "status": "ONLINE",
         "modelCheckpoint": os.path.basename(state["checkpoint_path"]),
@@ -542,7 +612,10 @@ async def assess_skin_image(
     except Exception:
         p_info = {}
 
-    state = get_model_state()
+    try:
+        state = get_model_state()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     device = state["device"]
     quality = check_image_quality(pil_img)
 

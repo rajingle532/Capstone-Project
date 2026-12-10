@@ -72,7 +72,8 @@ Optional WebRTC TURN relay credentials (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDE
 
 2. **Start Dermatology ML Model API (Port 8000):**
    ```bash
-   pip install -r ml_service/requirements.txt  # or torch timm fastapi uvicorn pillow numpy pandas
+   pip install -r ml_service/requirements.txt  # or torch timm fastapi uvicorn pillow numpy pandas python-multipart
+   # Place CBM_ByteMed_finetuned.pth in ml_service/weights/ (or set BYTEMED_CKPT_URL to auto-download on startup)
    python ml_service/app.py                    # Auto-loads ml_service/weights/CBM_ByteMed_finetuned.pth
    ```
 
