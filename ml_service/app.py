@@ -326,12 +326,17 @@ def _try_download_finetuned_weights() -> bool:
     return False
 
 
+ROOT_CKPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CBM_ByteMed_finetuned.pth")
+
+
 def get_model_state() -> Dict[str, Any]:
     global _MODEL_STATE
     if _MODEL_STATE is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         if _is_valid_checkpoint(FINETUNED_CKPT_PATH):
             ckpt = FINETUNED_CKPT_PATH
+        elif _is_valid_checkpoint(ROOT_CKPT_PATH):
+            ckpt = ROOT_CKPT_PATH
         elif _is_valid_checkpoint(DEFAULT_CBM_TYPE2_CKPT):
             ckpt = DEFAULT_CBM_TYPE2_CKPT
         elif _try_download_finetuned_weights() and _is_valid_checkpoint(FINETUNED_CKPT_PATH):
@@ -760,6 +765,36 @@ async def assess_skin_image(
     }
 
 
+if os.environ.get("SPACE_ID"):
+    try:
+        import gradio as gr
+
+        def _hf_status_check():
+            try:
+                st = get_model_state()
+                return {
+                    "status": "ONLINE",
+                    "checkpoint": os.path.basename(st["checkpoint_path"]),
+                    "device": str(st["device"]),
+                    "mainClasses": len(st["main_classes"]),
+                    "concepts": len(st["concepts"]),
+                }
+            except Exception as exc:
+                return {"status": "ERROR", "error": str(exc)}
+
+        with gr.Blocks(title="ByteMed Swin-CBM Dermatology API") as _hf_demo:
+            gr.Markdown("## ByteMed Swin-CBM Dermatology Inference API\nFastAPI endpoints `/health` and `/v1/derm/assess` are active.")
+            _out = gr.JSON(label="Model Health")
+            _btn = gr.Button("Check Model Status")
+            _btn.click(fn=_hf_status_check, outputs=_out)
+
+        app = gr.mount_gradio_app(app, _hf_demo, path="/")
+    except Exception as hf_exc:
+        print(f"[ByteMed ML] Gradio mount skipped: {hf_exc}")
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("ML_PORT", "8000")))
+    default_port = "7860" if os.environ.get("SPACE_ID") else "8000"
+    target_port = int(os.environ.get("PORT", os.environ.get("ML_PORT", default_port)))
+    uvicorn.run(app, host="0.0.0.0", port=target_port)
