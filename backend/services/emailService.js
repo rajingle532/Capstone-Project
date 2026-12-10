@@ -15,6 +15,15 @@ function resolveFrontendBaseUrl() {
 }
 
 function getEmailStatus() {
+  const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
+  if (brevoApiKey) {
+    return {
+      emailEnabled: true,
+      provider: 'brevo-api',
+      from: (process.env.EMAIL_FROM || process.env.SMTP_FROM || 'ByteMed Healthcare <noreply@bytemed.local>').trim(),
+    };
+  }
+
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   if (resendKey) {
     return {
@@ -90,6 +99,33 @@ async function sendMail({ to, subject, text, html }) {
   }
 
   try {
+    if (status.provider === 'brevo-api') {
+      const fromMatch = status.from.match(/^(.+?)\s*<([^>]+)>$/);
+      const sender = fromMatch
+        ? { name: fromMatch[1].trim(), email: fromMatch[2].trim() }
+        : { name: 'ByteMed Healthcare', email: status.from };
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY.trim(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: to }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        return { sent: false, provider: 'brevo-api', error: `HTTP ${resp.status}: ${errBody.slice(0, 180)}` };
+      }
+      return { sent: true, provider: 'brevo-api' };
+    }
+
     if (status.provider === 'resend') {
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',

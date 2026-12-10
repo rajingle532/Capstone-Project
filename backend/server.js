@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const bcrypt = require('bcryptjs');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
@@ -18,13 +19,17 @@ const mediaRoutes = require('./routes/mediaRoutes');
 const { startReservationWorker } = require('./services/reservationWorker');
 const realtimeBus = require('./services/realtimeBus');
 const LiveSession = require('./models/LiveSession');
+const User = require('./models/User');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
 const { verifyJwtAndLoadActiveUser } = require('./middleware/auth');
 
 function resolveCorsOrigin() {
   const raw = (process.env.CORS_ORIGIN || '').trim();
   if (raw && raw !== '*') {
-    return raw.split(',').map((s) => s.trim()).filter(Boolean);
+    return raw
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
   }
   if (process.env.NODE_ENV === 'production') {
     console.warn('[ByteMed CORS] CORS_ORIGIN is not configured in production; blocking arbitrary cross-origin browser requests.');
@@ -322,9 +327,35 @@ app.get('/api/health', (req, res) => {
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bytemed';
 
+async function ensureBootstrapAdmin() {
+  const adminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const adminPassword = (process.env.ADMIN_PASSWORD || '').trim();
+  if (!adminEmail || adminPassword.length < 6) return;
+
+  const existing = await User.findOne({ email: adminEmail }).select('_id');
+  if (existing) return;
+
+  const passwordHash = await bcrypt.hash(adminPassword, 10);
+  await User.create({
+    name: 'Platform Administrator',
+    email: adminEmail,
+    password: passwordHash,
+    role: 'ADMIN',
+    status: 'VERIFIED',
+    accountState: 'ACTIVE',
+    emailVerified: true,
+    authProvider: 'LOCAL',
+    lastActiveAt: new Date(),
+  });
+  console.log(`[ByteMed Init] Bootstrapped Admin account: ${adminEmail}`);
+}
+
 mongoose.connect(MONGODB_URI)
-  .then(() => {
+  .then(async () => {
     console.log('Connected to MongoDB');
+    await ensureBootstrapAdmin().catch((err) => {
+      console.warn('[ByteMed Init] Admin bootstrap skipped:', err.message);
+    });
     // Start background reservation lease recovery worker
     startReservationWorker(20000);
     server.listen(PORT, () => {

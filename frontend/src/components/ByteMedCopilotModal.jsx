@@ -13,7 +13,10 @@ import {
 import Modal from './ui/Modal';
 import api from '../api';
 
-const ML_API_URL = import.meta.env.VITE_ML_API_URL || 'http://localhost:8000';
+const EXPLICIT_ML_URL = (import.meta.env.VITE_ML_API_URL || '').trim().replace(/\/+$/, '');
+const IS_LOCAL_HOST =
+  typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const ML_API_URL = EXPLICIT_ML_URL || (IS_LOCAL_HOST ? 'http://localhost:8000' : '');
 
 const STARTER_CHIPS = {
   general: [
@@ -246,16 +249,34 @@ const ByteMedCopilotDialog = ({
       formData.append('file', file);
       formData.append('patientInfo', JSON.stringify({}));
 
-      const [imgB64, mlResp] = await Promise.all([
+      const [imgB64, directMlResp] = await Promise.all([
         compressImageToBase64(file),
-        fetch(`${ML_API_URL}/v1/derm/assess`, {
-          method: 'POST',
-          body: formData,
-        }).catch(() => null),
+        ML_API_URL
+          ? fetch(`${ML_API_URL}/v1/derm/assess`, {
+              method: 'POST',
+              body: formData,
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
-      if (mlResp && mlResp.ok) {
-        const mlData = await mlResp.json();
+      let mlData = null;
+      if (directMlResp && directMlResp.ok) {
+        mlData = await directMlResp.json();
+      } else if (imgB64) {
+        try {
+          const { data: proxyMlData } = await api.post('/ai/derm-assess', {
+            imageBase64: imgB64,
+            mimeType: file.type || 'image/jpeg',
+            filename: file.name || 'skin-photo.jpg',
+            patientInfo: {},
+          });
+          mlData = proxyMlData;
+        } catch {
+          mlData = null;
+        }
+      }
+
+      if (mlData) {
         setActiveAssessment(mlData);
 
         if (mlData.status === 'Inconclusive') {
@@ -320,12 +341,12 @@ const ByteMedCopilotDialog = ({
         );
       } else {
         setErrorMsg(
-          'Dermatology ML Vision server (:8000) could not analyze the photo right now. You can still describe your symptoms in chat.'
+          'Dermatology ML Vision engine is offline right now. You can still describe your symptoms in chat or consult a physician directly.'
         );
       }
     } catch {
       setErrorMsg(
-        'Dermatology ML Vision server (:8000) could not analyze the photo right now. You can still describe your symptoms in chat.'
+        'Dermatology ML Vision engine is offline right now. You can still describe your symptoms in chat or consult a physician directly.'
       );
     } finally {
       setAnalyzingPhoto(false);

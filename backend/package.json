@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "ByteMed Healthcare Core Backend",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "test": "node --test test_unit.js",
     "test:e2e": "node test_e2e_full.js",

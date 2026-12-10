@@ -35,7 +35,7 @@ async def lifespan(application: FastAPI):
 def _resolve_cors_origins() -> List[str]:
     raw = os.getenv("CORS_ORIGIN", "").strip()
     if raw and raw != "*":
-        return [o.strip() for o in raw.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
     if os.getenv("NODE_ENV", "").lower() == "production" or os.getenv("BYTEMED_ENV", "").lower() == "production":
         return []
     return [

@@ -767,9 +767,11 @@ router.get('/ml-health', async (req, res) => {
 // GET /api/ai/fairness-benchmark — Clinical AI Equity & Holdout Evaluation Metrics (Admin / Moderator)
 router.get('/fairness-benchmark', authenticateToken, requireRole('ADMIN', 'MODERATOR'), async (req, res) => {
   try {
+    const mlCandidatePath = path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+    const bundledReportPath = path.join(__dirname, '..', 'benchmark_report.json');
     const reportPath =
       process.env.BENCHMARK_REPORT_PATH ||
-      path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+      (fs.existsSync(mlCandidatePath) ? mlCandidatePath : bundledReportPath);
     if (!fs.existsSync(reportPath)) {
       return res.status(404).json({
         available: false,

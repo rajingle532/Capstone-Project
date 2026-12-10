@@ -39,9 +39,12 @@ When active, the `VideoRoom` header pill automatically switches from **`STUN Dir
    - Set Vercel environment variables:
      - `VITE_API_URL=https://<your-backend>.onrender.com/api`
      - `VITE_SOCKET_URL=https://<your-backend>.onrender.com`
-     - `VITE_ML_API_URL=https://<your-ml>.onrender.com`
+     - `VITE_ML_API_URL=https://<your-ml>.onrender.com` *(optional — if omitted, skin photo assessment falls back cleanly through your Render backend proxy)*
      - `VITE_ENABLE_DEMO_MODE=false`
-4. Run `npm run seed` once against your production `MONGODB_URI` to seed initial accounts cleanly, then update admin/doctor passwords.
+4. **Google Cloud OAuth & Real Email Production Checklist:**
+   - In **Google Cloud Console -> Credentials -> OAuth 2.0 Client ID -> Authorized JavaScript origins**, add your live frontend origin (e.g. `https://bytemed.vercel.app`) alongside `http://localhost:5173`.
+   - On Render backend, set `FRONTEND_URL` and `CORS_ORIGIN` to `https://<your-frontend>.vercel.app`, `ADMIN_EMAIL` + `ADMIN_PASSWORD` (to auto-bootstrap your clean admin account on the first startup with empty Atlas DB, OR run `npm run init:prod`), plus `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or `BREVO_API_KEY` / `RESEND_API_KEY`) and `EMAIL_FROM`.
+   - **ML Weights Asset (`v1.0-weights`):** Upload `ml_service/weights/CBM_ByteMed_finetuned.pth` as a GitHub Release asset (`tag: v1.0-weights`, filename `CBM_ByteMed_finetuned.pth`) OR set `BYTEMED_CKPT_URL` to a hosted direct-download URL so `bytemed-ml` downloads the model weights cleanly on first boot.
 
 ---
 

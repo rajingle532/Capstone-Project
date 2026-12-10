@@ -5,7 +5,7 @@ import { io } from 'socket.io-client';
  */
 export function resolveSocketUrl() {
   const explicit = (import.meta.env.VITE_SOCKET_URL || '').trim();
-  if (explicit) return explicit;
+  if (explicit) return explicit === '/' ? '/' : explicit.replace(/\/+$/, '');
   const apiUrl = (import.meta.env.VITE_API_URL || '').trim();
   if (apiUrl) {
     return apiUrl.replace(/\/api\/?$/, '') || '/';

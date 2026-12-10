@@ -247,11 +247,13 @@ test('requireVerifiedDoctor enforces VERIFIED status for doctors and allows ADMI
 });
 
 test('emailService resolves disabled, smtp, and resend configurations cleanly', () => {
+  const prevBrevo = process.env.BREVO_API_KEY;
   const prevResend = process.env.RESEND_API_KEY;
   const prevUser = process.env.SMTP_USER;
   const prevPass = process.env.SMTP_PASS;
   const prevFrontend = process.env.FRONTEND_URL;
   try {
+    delete process.env.BREVO_API_KEY;
     delete process.env.RESEND_API_KEY;
     delete process.env.SMTP_USER;
     delete process.env.SMTP_PASS;
@@ -272,9 +274,16 @@ test('emailService resolves disabled, smtp, and resend configurations cleanly', 
     assert.equal(resend.emailEnabled, true);
     assert.equal(resend.provider, 'resend');
 
+    process.env.BREVO_API_KEY = 'xkeysib_test_key';
+    const brevo = getEmailStatus();
+    assert.equal(brevo.emailEnabled, true);
+    assert.equal(brevo.provider, 'brevo-api');
+
     process.env.FRONTEND_URL = 'https://bytemed.vercel.app/';
     assert.equal(resolveFrontendBaseUrl(), 'https://bytemed.vercel.app');
   } finally {
+    if (prevBrevo === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = prevBrevo;
     if (prevResend === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = prevResend;
     if (prevUser === undefined) delete process.env.SMTP_USER;

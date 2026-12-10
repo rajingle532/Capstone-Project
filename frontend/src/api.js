@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const RAW_API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim();
+const API_BASE_URL = RAW_API_BASE === '/api' ? '/api' : RAW_API_BASE.replace(/\/+$/, '');
 const API_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, '');
 
 export function resolveMediaUrl(url) {
