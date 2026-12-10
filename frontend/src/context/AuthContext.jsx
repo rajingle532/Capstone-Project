@@ -135,7 +135,8 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const register = useCallback(async (userData) => {
-    await api.post('/auth/register', userData);
+    const { data } = await api.post('/auth/register', userData);
+    return data;
   }, []);
 
   const value = useMemo(

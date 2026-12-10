@@ -937,6 +937,9 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     assert(ownerSessCancel.status === 200 && ownerSessCancel.data?.cancelled === true, 'Owner patient cancelled booked consultation cleanly');
 
     // 16d. Password rotation, JWT tokenVersion revocation, forgot/reset password & logout-all
+    const emailStatusRes = await request('GET', '/api/auth/email-status');
+    assert(emailStatusRes.status === 200 && typeof emailStatusRes.data?.emailEnabled === 'boolean', 'Email status endpoint reports configuration health cleanly');
+
     const secEmail = `sec_test_${Date.now()}@bytemed.com`;
     const secReg = await request('POST', '/api/auth/register', {
       name: 'Security Test Patient',
@@ -945,6 +948,18 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       role: 'PATIENT'
     });
     assert(secReg.status === 201, 'Disposable security test patient registered cleanly');
+
+    const badOtpVerify = await request('POST', '/api/auth/verify-email', { email: secEmail, otp: '000000' });
+    assert(badOtpVerify.status === 400, 'Email OTP Guard: Invalid 6-digit OTP rejected cleanly (400)');
+
+    const resendOtpRes = await request('POST', '/api/auth/resend-verification', { email: secEmail });
+    const otpToVerify = resendOtpRes.data?.devEmailOtp || secReg.data?.devEmailOtp;
+    if (otpToVerify) {
+      const verifyOtpOk = await request('POST', '/api/auth/verify-email', { email: secEmail, otp: otpToVerify });
+      assert(verifyOtpOk.status === 200 && verifyOtpOk.data?.emailVerified === true, 'Email verification OTP verified account cleanly');
+    } else {
+      assert(resendOtpRes.status === 200, 'Resend email verification endpoint dispatched live email OTP');
+    }
 
     const secLogin1 = await request('POST', '/api/auth/login', { email: secEmail, password: 'initialPass123' });
     const oldJwt = secLogin1.data?.token;

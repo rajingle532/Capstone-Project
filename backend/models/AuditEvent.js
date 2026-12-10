@@ -30,7 +30,8 @@ const AuditEventSchema = new mongoose.Schema({
       'PASSWORD_CHANGED',
       'SESSIONS_REVOKED',
       'PASSWORD_RESET_REQUESTED',
-      'PASSWORD_RESET_COMPLETED'
+      'PASSWORD_RESET_COMPLETED',
+      'EMAIL_VERIFIED'
     ]
   },
   targetType: { type: String },

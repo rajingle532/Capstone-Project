@@ -11,6 +11,7 @@ const { resolveRank, RANKS } = require('./services/reputationService');
 const { getLlmStatus } = require('./services/llmClient');
 const { persistMediaUrl, resolveSafeMediaPath } = require('./services/mediaStorage');
 const doctorRoutes = require('./routes/doctorRoutes');
+const { getEmailStatus, resolveFrontendBaseUrl } = require('./services/emailService');
 
 test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
   const prevEnv = process.env.NODE_ENV;
@@ -242,4 +243,44 @@ test('requireVerifiedDoctor enforces VERIFIED status for doctors and allows ADMI
   assert.equal(invoke({ role: 'DOCTOR', status: 'REJECTED' }).statusCode, 403);
   assert.equal(invoke({ role: 'DOCTOR', status: 'VERIFIED' }).nextCalled, true);
   assert.equal(invoke({ role: 'ADMIN', status: 'VERIFIED' }).nextCalled, true);
+});
+
+test('emailService resolves disabled, smtp, and resend configurations cleanly', () => {
+  const prevResend = process.env.RESEND_API_KEY;
+  const prevUser = process.env.SMTP_USER;
+  const prevPass = process.env.SMTP_PASS;
+  const prevFrontend = process.env.FRONTEND_URL;
+  try {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_USER;
+    delete process.env.SMTP_PASS;
+
+    const disabled = getEmailStatus();
+    assert.equal(disabled.emailEnabled, false);
+    assert.equal(disabled.provider, 'disabled');
+
+    process.env.SMTP_USER = 'bytemed.demo@gmail.com';
+    process.env.SMTP_PASS = 'abcd efgh ijkl mnop';
+    const smtp = getEmailStatus();
+    assert.equal(smtp.emailEnabled, true);
+    assert.equal(smtp.provider, 'smtp');
+    assert.equal(smtp.host, 'smtp.gmail.com');
+
+    process.env.RESEND_API_KEY = 're_test_key';
+    const resend = getEmailStatus();
+    assert.equal(resend.emailEnabled, true);
+    assert.equal(resend.provider, 'resend');
+
+    process.env.FRONTEND_URL = 'https://bytemed.vercel.app/';
+    assert.equal(resolveFrontendBaseUrl(), 'https://bytemed.vercel.app');
+  } finally {
+    if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevResend;
+    if (prevUser === undefined) delete process.env.SMTP_USER;
+    else process.env.SMTP_USER = prevUser;
+    if (prevPass === undefined) delete process.env.SMTP_PASS;
+    else process.env.SMTP_PASS = prevPass;
+    if (prevFrontend === undefined) delete process.env.FRONTEND_URL;
+    else process.env.FRONTEND_URL = prevFrontend;
+  }
 });

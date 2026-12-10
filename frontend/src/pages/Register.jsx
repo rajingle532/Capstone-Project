@@ -2,6 +2,7 @@ import React, { useState, useContext, useRef } from 'react';
 import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
 import { useNavigate, Link } from 'react-router-dom';
+import api from '../api';
 import {
   HeartPulse,
   Mail,
@@ -54,6 +55,11 @@ const Register = () => {
 
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [resendingOtp, setResendingOtp] = useState(false);
+  const [devOtpNotice, setDevOtpNotice] = useState('');
   const fileInputRef = useRef(null);
 
   const { register } = useContext(AuthContext);
@@ -114,7 +120,7 @@ const Register = () => {
             })`
           : null;
 
-      await register({
+      const resData = await register({
         name,
         email,
         password,
@@ -122,6 +128,18 @@ const Register = () => {
         specialty: role === 'DOCTOR' ? specialty : undefined,
         credentials: credentialsString,
       });
+
+      if (resData?.requiresVerification) {
+        setPendingVerifyEmail(resData?.user?.email || email.trim().toLowerCase());
+        if (resData?.devEmailOtp) {
+          setOtpCode(resData.devEmailOtp);
+          setDevOtpNotice('Dev Mode: Email service not configured yet — 6-digit test OTP prefilled below.');
+        } else {
+          setDevOtpNotice('');
+        }
+        toast.info(resData?.message || 'Enter the 6-digit verification code sent to your email.');
+        return;
+      }
 
       toast.success('Registration successful! Please sign in with your credentials.');
       navigate('/login');
@@ -251,6 +269,91 @@ const Register = () => {
               </div>
             )}
 
+            {pendingVerifyEmail ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError('');
+                  setVerifyingOtp(true);
+                  try {
+                    const { data } = await api.post('/auth/verify-email', {
+                      email: pendingVerifyEmail,
+                      otp: otpCode.trim(),
+                    });
+                    toast.success(data?.message || 'Email verified! Please sign in.');
+                    navigate('/login');
+                  } catch (err) {
+                    const msg = err?.response?.data?.message || 'Invalid verification code.';
+                    setError(msg);
+                    toast.error(msg);
+                  } finally {
+                    setVerifyingOtp(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-slate-700 space-y-1">
+                  <div className="font-bold text-[#5B2BE0] text-sm">Verify your email address</div>
+                  <p>
+                    Enter the 6-digit verification OTP sent to{' '}
+                    <strong className="text-slate-900">{pendingVerifyEmail}</strong>.
+                  </p>
+                  {devOtpNotice && <p className="text-[#5B2BE0] font-medium pt-0.5">{devOtpNotice}</p>}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    6-Digit Verification OTP
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-300 text-center text-lg font-mono font-bold tracking-[0.4em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={verifyingOtp || otpCode.length !== 6}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-[#5B2BE0] to-[#7C3AED] hover:from-[#5123CA] hover:to-[#6D28D9] text-white text-sm font-bold shadow-md shadow-purple-600/20 cursor-pointer disabled:opacity-60 transition"
+                >
+                  {verifyingOtp ? 'Verifying Code...' : 'Verify Email & Continue'}
+                </button>
+
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <button
+                    type="button"
+                    disabled={resendingOtp}
+                    onClick={async () => {
+                      setResendingOtp(true);
+                      try {
+                        const { data } = await api.post('/auth/resend-verification', {
+                          email: pendingVerifyEmail,
+                        });
+                        if (data?.devEmailOtp) setOtpCode(data.devEmailOtp);
+                        toast.info(data?.message || 'Verification code dispatched.');
+                      } catch {
+                        toast.error('Unable to resend verification OTP.');
+                      } finally {
+                        setResendingOtp(false);
+                      }
+                    }}
+                    className="font-semibold text-[#5B2BE0] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    {resendingOtp ? 'Sending OTP...' : 'Resend 6-digit OTP'}
+                  </button>
+
+                  <Link to="/login" className="text-slate-600 hover:text-slate-900 font-medium">
+                    Go to Sign In
+                  </Link>
+                </div>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Role Selector */}
               <div className="p-1 rounded-xl bg-[#F3F1FC] border border-purple-100 grid grid-cols-2 gap-1">
@@ -491,6 +594,7 @@ const Register = () => {
                 )}
               </button>
             </form>
+            )}
           </div>
         </div>
 

@@ -10,7 +10,12 @@
     "seed": "node seed.js",
     "start": "node server.js"
   },
-  "keywords": ["bytemed", "telehealth", "ai-triage", "healthcare"],
+  "keywords": [
+    "bytemed",
+    "telehealth",
+    "ai-triage",
+    "healthcare"
+  ],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
@@ -21,6 +26,7 @@
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.10.1",
+    "nodemailer": "^10.6.6",
     "socket.io": "^4.8.4"
   }
 }

@@ -1,7 +1,7 @@
 import React, { useState, useContext } from 'react';
 import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   HeartPulse,
   Lock,
@@ -49,19 +49,26 @@ const FEATURES = [
 ];
 
 const Login = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialResetToken = searchParams.get('resetToken') || '';
+  const initialResetEmail = searchParams.get('email') || '';
+
   const [role, setRole] = useState('PATIENT'); // 'PATIENT' | 'DOCTOR'
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialResetEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [resetModalOpen, setResetModalOpen] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [resetStep, setResetStep] = useState('request'); // 'request' | 'confirm'
-  const [resetToken, setResetToken] = useState('');
+  const [resetModalOpen, setResetModalOpen] = useState(Boolean(initialResetToken));
+  const [resetEmail, setResetEmail] = useState(initialResetEmail);
+  const [resetStep, setResetStep] = useState(initialResetToken ? 'confirm' : 'request'); // 'request' | 'confirm'
+  const [resetToken, setResetToken] = useState(initialResetToken);
   const [resetNewPass, setResetNewPass] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
+  const [verifyOtpModalEmail, setVerifyOtpModalEmail] = useState('');
+  const [verifyOtpInput, setVerifyOtpInput] = useState('');
+  const [verifyOtpBusy, setVerifyOtpBusy] = useState(false);
 
   const { login } = useContext(AuthContext);
   const toast = useToast();
@@ -89,7 +96,12 @@ const Login = () => {
         navigate('/patient');
       }
     } catch (err) {
-      const msg = err.response?.data?.message || 'Invalid email or password. Please try again.';
+      const respData = err.response?.data;
+      if (err.response?.status === 403 && respData?.requiresEmailVerification) {
+        setVerifyOtpModalEmail(respData.email || email.trim().toLowerCase());
+        setVerifyOtpInput('');
+      }
+      const msg = respData?.message || 'Invalid email or password. Please try again.';
       setError(msg);
       toast.error(msg);
     } finally {
@@ -756,6 +768,9 @@ const Login = () => {
                   setEmail(resetEmail);
                   setPassword('');
                   setResetModalOpen(false);
+                  if (searchParams.has('resetToken')) {
+                    setSearchParams({}, { replace: true });
+                  }
                 } catch (err) {
                   toast.error(err?.response?.data?.message || 'Invalid or expired reset token.');
                 } finally {
@@ -810,6 +825,84 @@ const Login = () => {
               </div>
             </form>
           )}
+        </Modal>
+      )}
+
+      {verifyOtpModalEmail && (
+        <Modal
+          variant="light"
+          isOpen={true}
+          onClose={() => setVerifyOtpModalEmail('')}
+          title="Verify Your Email Address"
+          subtitle={`Enter the 6-digit OTP sent to ${verifyOtpModalEmail}`}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setVerifyOtpBusy(true);
+              try {
+                const { data } = await api.post('/auth/verify-email', {
+                  email: verifyOtpModalEmail,
+                  otp: verifyOtpInput.trim(),
+                });
+                toast.success(data?.message || 'Email verified! Signing in...');
+                setVerifyOtpModalEmail('');
+                setError('');
+              } catch (err) {
+                toast.error(err?.response?.data?.message || 'Invalid verification code.');
+              } finally {
+                setVerifyOtpBusy(false);
+              }
+            }}
+            className="space-y-3 text-xs sm:text-sm text-slate-800"
+          >
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">6-Digit OTP</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={verifyOtpInput}
+                onChange={(e) => setVerifyOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-center font-mono text-base tracking-[0.35em] font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+              />
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const { data } = await api.post('/auth/resend-verification', { email: verifyOtpModalEmail });
+                    if (data?.devEmailOtp) setVerifyOtpInput(data.devEmailOtp);
+                    toast.info(data?.message || 'Verification OTP resent.');
+                  } catch {
+                    toast.error('Unable to resend OTP.');
+                  }
+                }}
+                className="text-xs font-semibold text-[#5B2BE0] hover:underline cursor-pointer"
+              >
+                Resend OTP
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerifyOtpModalEmail('')}
+                  className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={verifyOtpBusy || verifyOtpInput.length !== 6}
+                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                >
+                  {verifyOtpBusy ? 'Verifying...' : 'Verify Email'}
+                </button>
+              </div>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

@@ -25,6 +25,9 @@ const UserSchema = new mongoose.Schema({
     default: 'ACTIVE' 
   },
   tokenVersion: { type: Number, default: 0 },
+  emailVerified: { type: Boolean, default: true },
+  emailOtpHash: { type: String, default: null },
+  emailOtpExpiresAt: { type: Date, default: null },
   resetPasswordTokenHash: { type: String, default: null },
   resetPasswordExpiresAt: { type: Date, default: null },
   lastLoginAt: { type: Date },

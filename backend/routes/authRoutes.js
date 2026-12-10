@@ -5,11 +5,28 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { logAudit } = require('../services/auditService');
 const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
+const {
+  getEmailStatus,
+  sendVerificationOtpEmail,
+  sendPasswordResetEmail,
+} = require('../services/emailService');
 
 const router = express.Router();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_REGISTER_ROLES = new Set(['PATIENT', 'DOCTOR']);
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+function isEmailVerificationRequired() {
+  return process.env.REQUIRE_EMAIL_VERIFICATION === 'true';
+}
+
+function isDevTokenLeakAllowed() {
+  return process.env.NODE_ENV !== 'production' && process.env.RETURN_DEV_RESET_TOKEN !== 'false';
+}
+
+function generateSixDigitOtp() {
+  return String(crypto.randomInt(100000, 1000000));
+}
 
 function issueAuthToken(user) {
   return jwt.sign(
@@ -62,6 +79,7 @@ function serializeUser(user) {
     contributionsCount: user.contributionsCount,
     liveSessionsCount: user.liveSessionsCount,
     availability: user.availability,
+    emailVerified: user.emailVerified !== false,
     healthProfile: {
       bloodGroup: hp.bloodGroup || '',
       allergies: Array.isArray(hp.allergies) ? hp.allergies : [],
@@ -100,6 +118,7 @@ router.post('/register', async (req, res) => {
     const existingUser = await User.findOne({ email: cleanEmail });
     if (existingUser) return res.status(400).json({ message: 'User already exists' });
     
+    const rawOtp = generateSixDigitOtp();
     const hashedPassword = await bcrypt.hash(rawPassword, 10);
     const user = new User({
       name: cleanName,
@@ -111,6 +130,9 @@ router.post('/register', async (req, res) => {
       bio: typeof bio === 'string' ? bio.trim().slice(0, 1000) : '',
       status: requestedRole === 'DOCTOR' ? 'PENDING' : 'VERIFIED',
       accountState: 'ACTIVE',
+      emailVerified: false,
+      emailOtpHash: hashResetToken(rawOtp),
+      emailOtpExpiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
       totalReputationScore: requestedRole === 'DOCTOR' ? 100 : 0,
       plusRank: 'Plus 1 (+)',
       rankNumber: 1
@@ -118,23 +140,36 @@ router.post('/register', async (req, res) => {
     
     await user.save();
 
+    const emailDelivery = await sendVerificationOtpEmail({
+      to: user.email,
+      name: user.name,
+      otp: rawOtp,
+    });
+
     await logAudit({
       actorId: user._id,
       actorRole: user.role,
       action: 'USER_REGISTERED',
       targetType: 'USER',
       targetId: user._id,
-      details: { role: user.role, email: user.email }
+      details: { role: user.role, email: user.email, verificationEmailSent: emailDelivery.sent }
     });
 
+    const requireVerification = isEmailVerificationRequired();
     res.status(201).json({ 
-      message: 'User created successfully', 
+      message: emailDelivery.sent
+        ? 'Account created! Enter the 6-digit verification code sent to your email.'
+        : 'User created successfully',
+      requiresVerification: requireVerification || emailDelivery.sent,
+      emailSent: emailDelivery.sent,
+      ...(isDevTokenLeakAllowed() && !emailDelivery.sent ? { devEmailOtp: rawOtp } : {}),
       user: { 
         id: user._id, 
         name: user.name, 
         email: user.email, 
         role: user.role,
-        status: user.status 
+        status: user.status,
+        emailVerified: user.emailVerified
       } 
     });
   } catch (err) {
@@ -176,6 +211,14 @@ router.post('/login', async (req, res) => {
 
     if (user.accountState === 'SUSPENDED' || user.accountState === 'DEACTIVATED') {
       return res.status(403).json({ message: 'This account has been suspended or deactivated by trust & safety moderators.' });
+    }
+
+    if (isEmailVerificationRequired() && user.emailVerified === false) {
+      return res.status(403).json({
+        message: 'Please verify your email address with the 6-digit OTP sent to your inbox before signing in.',
+        requiresEmailVerification: true,
+        email: user.email,
+      });
     }
 
     const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
@@ -299,19 +342,116 @@ router.post('/forgot-password', async (req, res) => {
     user.resetPasswordExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
     await user.save();
 
+    const emailDelivery = await sendPasswordResetEmail({
+      to: user.email,
+      name: user.name,
+      resetToken: rawResetToken,
+    });
+
     await logAudit({
       actorId: user._id,
       actorRole: user.role,
       action: 'PASSWORD_RESET_REQUESTED',
       targetType: 'USER',
       targetId: user._id,
-      details: { expiresInMinutes: 15 },
+      details: { expiresInMinutes: 15, emailSent: emailDelivery.sent },
     });
 
-    const isDevMode = process.env.NODE_ENV !== 'production' && process.env.RETURN_DEV_RESET_TOKEN !== 'false';
     return res.json({
-      message: genericMsg,
-      ...(isDevMode ? { devResetToken: rawResetToken } : {}),
+      message: emailDelivery.sent
+        ? 'Password reset email sent! Check your inbox (and Spam folder) for the link or token.'
+        : genericMsg,
+      emailSent: emailDelivery.sent,
+      ...(isDevTokenLeakAllowed() && !emailDelivery.sent ? { devResetToken: rawResetToken } : {}),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/email-status', (req, res) => {
+  const status = getEmailStatus();
+  return res.json({
+    emailEnabled: status.emailEnabled,
+    provider: status.provider,
+    requireVerification: isEmailVerificationRequired(),
+  });
+});
+
+router.post('/verify-email', async (req, res) => {
+  try {
+    const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const cleanOtp = typeof req.body?.otp === 'string' ? req.body.otp.trim() : '';
+    if (!EMAIL_REGEX.test(cleanEmail) || !/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ message: 'Provide a valid email address and 6-digit numeric OTP.' });
+    }
+
+    const user = await User.findOne({ email: cleanEmail });
+    if (!user) {
+      return res.status(400).json({ message: 'Invalid or expired verification code.' });
+    }
+    if (user.emailVerified === true) {
+      return res.json({ message: 'Email address is already verified.', emailVerified: true });
+    }
+
+    const otpHash = hashResetToken(cleanOtp);
+    if (!user.emailOtpHash || user.emailOtpHash !== otpHash || !user.emailOtpExpiresAt || user.emailOtpExpiresAt <= new Date()) {
+      return res.status(400).json({ message: 'Invalid or expired verification code.' });
+    }
+
+    user.emailVerified = true;
+    user.emailOtpHash = null;
+    user.emailOtpExpiresAt = null;
+    await user.save();
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'EMAIL_VERIFIED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { email: user.email },
+    });
+
+    return res.json({
+      message: 'Email verified successfully! You can now sign in.',
+      emailVerified: true,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/resend-verification', async (req, res) => {
+  try {
+    const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid email address.' });
+    }
+
+    const genericMsg = 'If this account is pending email verification, a fresh 6-digit code has been dispatched.';
+    const user = await User.findOne({ email: cleanEmail });
+    if (!user || user.emailVerified === true || user.accountState === 'SUSPENDED' || user.accountState === 'DEACTIVATED') {
+      return res.json({ message: genericMsg, emailSent: false });
+    }
+
+    const rawOtp = generateSixDigitOtp();
+    user.emailOtpHash = hashResetToken(rawOtp);
+    user.emailOtpExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await user.save();
+
+    const emailDelivery = await sendVerificationOtpEmail({
+      to: user.email,
+      name: user.name,
+      otp: rawOtp,
+    });
+
+    return res.json({
+      message: emailDelivery.sent
+        ? 'A new 6-digit verification OTP has been sent to your email.'
+        : genericMsg,
+      emailSent: emailDelivery.sent,
+      ...(isDevTokenLeakAllowed() && !emailDelivery.sent ? { devEmailOtp: rawOtp } : {}),
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
