@@ -859,10 +859,11 @@ router.post('/derm-assess', authenticateToken, async (req, res) => {
     );
     form.append('patientInfo', JSON.stringify(patientInfo || {}));
 
+    const mlTimeoutMs = Number(process.env.ML_ASSESS_TIMEOUT_MS || 25000);
     const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
       method: 'POST',
       body: form,
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(mlTimeoutMs),
     });
 
     if (!mlRes.ok) {
@@ -918,10 +919,11 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
         if (cleanContext) {
           form.append('patientInfo', JSON.stringify({ duration: cleanContext.slice(0, 120) }));
         }
+        const mlTimeoutMs = Number(process.env.ML_ASSESS_TIMEOUT_MS || 25000);
         const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
           method: 'POST',
           body: form,
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(mlTimeoutMs),
         });
         if (mlRes.ok) {
           const mlData = await mlRes.json();
