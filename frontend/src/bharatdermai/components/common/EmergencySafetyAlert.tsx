@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, PhoneCall, Hospital, ExternalLink } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 
 interface EmergencySafetyAlertProps {
   reasons?: string[];

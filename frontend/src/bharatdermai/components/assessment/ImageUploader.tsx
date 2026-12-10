@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import CameraCapture from './CameraCapture';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 
 interface ImageUploaderProps {
   selectedFile: File | null;

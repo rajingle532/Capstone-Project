@@ -26,6 +26,14 @@ const QuerySchema = new mongoose.Schema({
   // Privacy per Document 1 & 2
   isAnonymous: { type: Boolean, default: false },
 
+  // Privacy-safe clinical snapshot (allergies/conditions carried cleanly even if inquiry is anonymous)
+  patientSafetyContext: {
+    bloodGroup: { type: String, default: '' },
+    allergies: [{ type: String }],
+    chronicConditions: [{ type: String }],
+    currentMedications: [{ type: String }]
+  },
+
   // Multi-modal media inputs per Section 5 of Lifecycle Model
   media: {
     voice: {

@@ -371,15 +371,17 @@ def extract_external_dataset_records(
 
 def load_cbm_bundle(checkpoint_path: str, device: torch.device):
     """Loads either original DermaCon-IN checkpoint or fine-tuned ByteMed bundle."""
-    main_classes, sub_classes, concepts = load_schema_from_metadata()
     ck = torch.load(checkpoint_path, map_location=device, weights_only=False)
 
-    if "main_classes" in ck:
+    if "main_classes" in ck and "sub_classes" in ck and "concepts" in ck:
         main_classes = ck["main_classes"]
-    if "sub_classes" in ck:
         sub_classes = ck["sub_classes"]
-    if "concepts" in ck:
         concepts = ck["concepts"]
+    else:
+        main_classes, sub_classes, concepts = load_schema_from_metadata()
+        main_classes = ck.get("main_classes", main_classes)
+        sub_classes = ck.get("sub_classes", sub_classes)
+        concepts = ck.get("concepts", concepts)
 
     concept_dim = ck["concept_model"]["fc.1.weight"].shape[0]
     num_main = ck["label_model"]["fc.weight"].shape[0]

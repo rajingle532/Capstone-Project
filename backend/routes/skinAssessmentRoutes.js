@@ -22,6 +22,7 @@ router.post('/', authenticateToken, async (req, res) => {
           assessmentId,
           patientId: req.user._id,
           imageUrl: payload.imageUrl || '',
+          saliencyMapUrl: payload.saliencyMapUrl || '',
           imageName: payload.imageName || 'skin-check.jpg',
           patientInfo: payload.patientInfo || {},
           status: payload.status || 'Completed',
@@ -40,7 +41,7 @@ router.post('/', authenticateToken, async (req, res) => {
           disclaimer: payload.disclaimer || ''
         }
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     res.status(201).json(doc);
@@ -62,6 +63,7 @@ router.get('/me', authenticateToken, async (req, res) => {
       id: item.assessmentId,
       createdAt: item.createdAt.toISOString(),
       imageUrl: item.imageUrl,
+      saliencyMapUrl: item.saliencyMapUrl || '',
       imageName: item.imageName,
       patientInfo: item.patientInfo,
       status: item.status,

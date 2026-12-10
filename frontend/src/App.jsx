@@ -1,6 +1,7 @@
 import React, { useContext, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, AuthContext } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
+import { AuthContext } from './context/authContextStore';
 import { ToastProvider } from './context/ToastContext';
 import { LanguageProvider } from './bharatdermai/context/LanguageContext';
 
@@ -15,6 +16,7 @@ const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const AssessmentPage = lazy(() => import('./bharatdermai/pages/AssessmentPage'));
 const AssessmentHistoryPage = lazy(() => import('./bharatdermai/pages/AssessmentHistoryPage'));
 const SkinHealthInfoPage = lazy(() => import('./bharatdermai/pages/SkinHealthInfoPage'));
+const PatientConsultations = lazy(() => import('./pages/PatientConsultations'));
 
 const LoadingFallback = () => (
   <div className="min-h-screen bg-[#F8F9FE] flex flex-col items-center justify-center gap-3">
@@ -74,6 +76,14 @@ function App() {
                     element={
                       <PrivateRoute role="PATIENT">
                         <AssessmentHistoryPage />
+                      </PrivateRoute>
+                    }
+                  />
+                  <Route
+                    path="/patient/consultations"
+                    element={
+                      <PrivateRoute role="PATIENT">
+                        <PatientConsultations />
                       </PrivateRoute>
                     }
                   />

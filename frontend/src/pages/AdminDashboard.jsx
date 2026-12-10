@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import api from '../api';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import Navbar from '../components/Navbar';
 import {
   ShieldCheck,
@@ -16,7 +16,10 @@ import {
   EyeOff,
   RefreshCw,
   Brain,
-  ScrollText
+  ScrollText,
+  BarChart3,
+  Scale,
+  Sparkles
 } from 'lucide-react';
 import { RankBadge, Button } from '../components/ui';
 
@@ -24,11 +27,12 @@ const AdminDashboard = () => {
   const { user } = useContext(AuthContext);
   const toast = useToast();
 
-  const [activeTab, setActiveTab] = useState('verifications'); // 'verifications' | 'cases' | 'audit'
+  const [activeTab, setActiveTab] = useState('verifications'); // 'verifications' | 'cases' | 'audit' | 'fairness'
   const [opsMetrics, setOpsMetrics] = useState(null);
   const [doctors, setDoctors] = useState([]);
   const [cases, setCases] = useState([]);
   const [auditTrail, setAuditTrail] = useState([]);
+  const [fairnessData, setFairnessData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [actionNotes, setActionNotes] = useState({});
@@ -36,16 +40,18 @@ const AdminDashboard = () => {
   const fetchAdminWorkspace = async () => {
     setLoading(true);
     try {
-      const [metricsRes, verRes, casesRes, auditRes] = await Promise.all([
+      const [metricsRes, verRes, casesRes, auditRes, fairnessRes] = await Promise.all([
         api.get('/moderation/ops-metrics'),
         api.get('/moderation/verifications'),
         api.get('/moderation/cases'),
-        api.get('/moderation/audit-trail')
+        api.get('/moderation/audit-trail'),
+        api.get('/ai/fairness-benchmark').catch(() => ({ data: null }))
       ]);
       setOpsMetrics(metricsRes.data || null);
       setDoctors(Array.isArray(verRes.data) ? verRes.data : []);
       setCases(Array.isArray(casesRes.data) ? casesRes.data : []);
       setAuditTrail(Array.isArray(auditRes.data) ? auditRes.data : []);
+      setFairnessData(fairnessRes?.data || null);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to load Admin Trust & Safety data');
     } finally {
@@ -57,17 +63,19 @@ const AdminDashboard = () => {
     let active = true;
     const loadInitial = async () => {
       try {
-        const [metricsRes, verRes, casesRes, auditRes] = await Promise.all([
+        const [metricsRes, verRes, casesRes, auditRes, fairnessRes] = await Promise.all([
           api.get('/moderation/ops-metrics'),
           api.get('/moderation/verifications'),
           api.get('/moderation/cases'),
-          api.get('/moderation/audit-trail')
+          api.get('/moderation/audit-trail'),
+          api.get('/ai/fairness-benchmark').catch(() => ({ data: null }))
         ]);
         if (!active) return;
         setOpsMetrics(metricsRes.data || null);
         setDoctors(Array.isArray(verRes.data) ? verRes.data : []);
         setCases(Array.isArray(casesRes.data) ? casesRes.data : []);
         setAuditTrail(Array.isArray(auditRes.data) ? auditRes.data : []);
+        setFairnessData(fairnessRes?.data || null);
       } catch (err) {
         if (active) {
           toast.error(err.response?.data?.message || 'Failed to load Admin Trust & Safety data');
@@ -80,7 +88,7 @@ const AdminDashboard = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [toast]);
 
   const handleVerificationDecision = async (docId, decision) => {
     setBusyId(docId);
@@ -246,6 +254,19 @@ const AdminDashboard = () => {
           >
             <ScrollText className="w-4 h-4" />
             <span>Immutable Audit Trail ({auditTrail.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('fairness')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === 'fairness'
+                ? 'bg-[#5B2BE0] text-white shadow-xs'
+                : 'text-slate-600 hover:text-[#5B2BE0]'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>AI & Fairness Audit</span>
           </button>
         </div>
 
@@ -463,6 +484,256 @@ const AdminDashboard = () => {
             </div>
           </div>
         )}
+
+        {/* Tab 4: Skin-Tone Fairness & Clinical AI Benchmark Audit */}
+        {activeTab === 'fairness' && (() => {
+          const rep = fairnessData?.report;
+          const derived = fairnessData?.derived;
+          const liveMl = fairnessData?.liveMl;
+          const fitzEntries = Object.entries(rep?.fitzpatrickFairness || {});
+          const monkEntries = Object.entries(rep?.monkSkinToneFairness || {});
+          const recallEntries = Object.entries(rep?.perClassRecall || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
+
+          const FST_SWATCH = {
+            'FST 3': '#E0AC69',
+            'FST 4': '#C68642',
+            'FST 5': '#8D5524',
+            'FST 6': '#4B2C16',
+          };
+          const MST_SWATCH = {
+            'MST 4': '#E5B887',
+            'MST 5': '#CFA074',
+            'MST 6': '#A36B40',
+            'MST 7': '#7A4824',
+            'MST 8': '#4D2B14',
+          };
+
+          if (!fairnessData?.available || !rep) {
+            return (
+              <div className="rounded-2xl p-10 text-center border border-purple-200/75 bg-white text-slate-600 text-sm">
+                Skin-tone fairness benchmark report is not available yet. Run{' '}
+                <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">evaluate_checkpoints.py</code>{' '}
+                to populate <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">benchmark_report.json</code>.
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-6">
+              {/* Top Provenance & Aggregate Accuracy Card */}
+              <div className="rounded-3xl bg-white border border-purple-200/80 p-5 sm:p-6 shadow-xs space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#5B2BE0]">
+                      <Sparkles className="w-4 h-4" />
+                      <span>Indian Dermatology Holdout Evaluation ({rep.samplesEvaluated} Test Cases)</span>
+                    </div>
+                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1">
+                      Checkpoint: <span className="font-mono text-[#5B2BE0]">{rep.checkpoint}</span>
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Platt Temperature T={rep.temperature} • Concept-Bottleneck Abstention Gate ≥ {Math.round((derived?.confidenceAbstentionGate ?? 0.3) * 100)}%
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border ${
+                        liveMl?.online
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      <Brain className="w-3.5 h-3.5" />
+                      <span>
+                        {liveMl?.online
+                          ? `Live Inference ONLINE (${String(liveMl.device || 'cpu').toUpperCase()})`
+                          : 'Offline Benchmark Audit'}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="p-4 rounded-2xl bg-[#F8F9FE] border border-purple-100">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">Top-1 Main Accuracy</div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                      {(Number(rep.overallAccuracy || 0) * 100).toFixed(1)}%
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Weighted F1: {(Number(rep.weightedF1 || 0) * 100).toFixed(1)}%</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-[#F8F9FE] border border-purple-100">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">Macro AUROC</div>
+                    <div className="text-2xl font-extrabold text-[#5B2BE0] mt-1">
+                      {Number(rep.macroAUROC || 0).toFixed(3)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">8-class discriminative rank</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-[#F8F9FE] border border-purple-100">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">Sub-Class Accuracy</div>
+                    <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                      {(Number(rep.subClassAccuracy || 0) * 100).toFixed(1)}%
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Sub-Class Weighted F1: {(Number(rep.subClassWeightedF1 || 0) * 100).toFixed(1)}%</div>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                    <div className="text-[11px] font-bold uppercase text-emerald-800">Darker-Skin Parity (FST 5–6)</div>
+                    <div className="text-2xl font-extrabold text-emerald-800 mt-1">
+                      {derived?.darkerFitzpatrickParity != null
+                        ? `${(derived.darkerFitzpatrickParity * 100).toFixed(1)}%`
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[11px] text-emerald-700 mt-0.5">
+                      MST 6–8 avg: {derived?.darkerMonkParity != null ? `${(derived.darkerMonkParity * 100).toFixed(1)}%` : 'N/A'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dual Parity Grid: Fitzpatrick vs Monk Skin Tone */}
+              <div className="grid lg:grid-cols-2 gap-6">
+                <div className="rounded-3xl bg-white border border-purple-200/80 p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">Fitzpatrick Phototype Parity</h3>
+                      <p className="text-xs text-slate-500">DermaCon-IN FST 3–6 accuracy across darker Indian phototypes</p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-purple-50 text-[#5B2BE0] text-[11px] font-bold">
+                      Spread: {((derived?.fitzpatrickSpread || 0) * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="space-y-3">
+                    {fitzEntries.map(([label, metric]) => {
+                      const pct = Math.round(Number(metric?.accuracy || 0) * 1000) / 10;
+                      const count = Number(metric?.count || 0);
+                      return (
+                        <div key={label} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
+                                style={{ backgroundColor: FST_SWATCH[label] || '#94A3B8' }}
+                              />
+                              <span className="text-slate-800 font-bold">{label}</span>
+                              <span className="text-slate-500 font-normal">n={count}</span>
+                              {count < 50 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                                  Small Cohort
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono font-bold text-slate-900">{pct.toFixed(1)}%</span>
+                          </div>
+                          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                pct >= 68 ? 'bg-emerald-500' : pct >= 55 ? 'bg-[#5B2BE0]' : 'bg-amber-500'
+                              }`}
+                              style={{ width: `${Math.min(100, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="rounded-3xl bg-white border border-purple-200/80 p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">Monk Skin Tone (MST) Equity</h3>
+                      <p className="text-xs text-slate-500">10-point granular MST 4–8 validation on dark skin tones</p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-purple-50 text-[#5B2BE0] text-[11px] font-bold">
+                      Spread: {((derived?.monkSpread || 0) * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="space-y-3">
+                    {monkEntries.map(([label, metric]) => {
+                      const pct = Math.round(Number(metric?.accuracy || 0) * 1000) / 10;
+                      const count = Number(metric?.count || 0);
+                      return (
+                        <div key={label} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
+                                style={{ backgroundColor: MST_SWATCH[label] || '#94A3B8' }}
+                              />
+                              <span className="text-slate-800 font-bold">{label}</span>
+                              <span className="text-slate-500 font-normal">n={count}</span>
+                              {count < 50 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                                  Small Cohort
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono font-bold text-slate-900">{pct.toFixed(1)}%</span>
+                          </div>
+                          <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                pct >= 68 ? 'bg-emerald-500' : pct >= 55 ? 'bg-[#5B2BE0]' : 'bg-amber-500'
+                              }`}
+                              style={{ width: `${Math.min(100, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Class Recall Audit */}
+              <div className="rounded-3xl bg-white border border-purple-200/80 p-5 sm:p-6 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-5 h-5 text-[#5B2BE0]" />
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">Per-Class Sensitivity (Recall) Breakdown</h3>
+                      <p className="text-xs text-slate-500">
+                        Monitors minority & high-risk classes; Neoplasms trigger automatic priority clinician escalation (≥15% probability).
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid md:grid-cols-2 gap-x-8 gap-y-3">
+                  {recallEntries.map(([clsName, recallVal]) => {
+                    const pct = Math.round(Number(recallVal || 0) * 1000) / 10;
+                    const isCriticalClass = /Neoplasm/i.test(clsName);
+                    return (
+                      <div key={clsName} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-semibold">
+                          <span className="text-slate-800 flex items-center gap-1.5">
+                            <span>{clsName}</span>
+                            {isCriticalClass && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">
+                                Priority Triage
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-mono font-bold text-slate-900">{pct.toFixed(1)}%</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              pct >= 65
+                                ? 'bg-emerald-500'
+                                : pct >= 40
+                                ? 'bg-[#5B2BE0]'
+                                : 'bg-rose-400'
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(3, pct))}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </main>
     </div>
   );

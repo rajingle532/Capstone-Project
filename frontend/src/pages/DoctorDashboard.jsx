@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import React, { useState, useEffect, useContext, useCallback } from 'react';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
@@ -67,7 +67,7 @@ const DoctorDashboard = () => {
   const [showResolved, setShowResolved] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [availability, setAvailability] = useState(user?.availability || 'OFFLINE');
+  const availability = user?.availability || 'OFFLINE';
   const [toggling, setToggling] = useState(false);
 
   const [reputationData, setReputationData] = useState(null);
@@ -81,10 +81,6 @@ const DoctorDashboard = () => {
   const [callActionBusy, setCallActionBusy] = useState(false);
 
   const hasIncomingCall = Boolean(incomingCall);
-
-  useEffect(() => {
-    setAvailability(user?.availability || 'OFFLINE');
-  }, [user?.id, user?.availability]);
 
   const fetchReputation = async () => {
     if (!doctorId || doctorStatus !== 'VERIFIED') return;
@@ -119,7 +115,7 @@ const DoctorDashboard = () => {
     }
   };
 
-  const fetchQueries = async () => {
+  const fetchQueries = useCallback(async () => {
     if (doctorStatus !== 'VERIFIED') return;
     setLoadingFeed(true);
     try {
@@ -147,7 +143,7 @@ const DoctorDashboard = () => {
     } finally {
       setLoadingFeed(false);
     }
-  };
+  }, [doctorStatus, selectedCategory, toast]);
 
   // Targeted refresh for a single query after reply, revise, endorse, or follow-up reply
   const handleCaseMutated = async (queryId) => {
@@ -216,7 +212,7 @@ const DoctorDashboard = () => {
     return () => {
       active = false;
     };
-  }, [doctorStatus, doctorId, selectedCategory]);
+  }, [doctorStatus, doctorId, selectedCategory, updateUser]);
 
   // Presence Heartbeat + Incoming Consultation Polling
   useEffect(() => {
@@ -257,7 +253,9 @@ const DoctorDashboard = () => {
     const socket = getSocket();
     socket.emit('register-user', { userId: doctorId, role: 'DOCTOR' });
     const onCallIncoming = () => pollIncomingCall();
-    const onQueueSync = () => fetchQueries();
+    const onQueueSync = () => {
+      fetchQueries();
+    };
     socket.on('call:incoming', onCallIncoming);
     socket.on('query:created', onQueueSync);
     socket.on('query:updated', onQueueSync);
@@ -269,7 +267,7 @@ const DoctorDashboard = () => {
       socket.off('query:created', onQueueSync);
       socket.off('query:updated', onQueueSync);
     };
-  }, [doctorStatus, doctorId, availability]);
+  }, [doctorStatus, doctorId, availability, fetchQueries]);
 
   // Smooth local countdown tick while an incoming call alert is ringing
   useEffect(() => {
@@ -294,7 +292,6 @@ const DoctorDashboard = () => {
       });
       setActiveSession(null);
       setIncomingCall(null);
-      setAvailability('AVAILABLE');
       updateUser({ availability: 'AVAILABLE' });
       toast.success('Consultation lock released. You are now AVAILABLE for patients.');
       fetchSessions();
@@ -302,7 +299,6 @@ const DoctorDashboard = () => {
       try {
         const { data } = await api.put(`/doctors/${doctorId}/availability`, { availability: 'AVAILABLE' });
         setActiveSession(null);
-        setAvailability(data.availability || 'AVAILABLE');
         updateUser({ availability: data.availability || 'AVAILABLE' });
         toast.success('Telehealth status reset to AVAILABLE.');
       } catch {
@@ -322,7 +318,6 @@ const DoctorDashboard = () => {
     const newState = availability === 'AVAILABLE' ? 'OFFLINE' : 'AVAILABLE';
     try {
       const { data } = await api.put(`/doctors/${doctorId}/availability`, { availability: newState });
-      setAvailability(data.availability);
       setActiveSession(null);
       if (data.availability === 'OFFLINE') setIncomingCall(null);
       updateUser({ availability: data.availability });
@@ -354,7 +349,6 @@ const DoctorDashboard = () => {
     try {
       await api.post(`/doctors/${doctorId}/decline-call`);
       setIncomingCall(null);
-      setAvailability('AVAILABLE');
       updateUser({ availability: 'AVAILABLE' });
       toast.info('Consultation declined. You remain available.');
       fetchSessions();

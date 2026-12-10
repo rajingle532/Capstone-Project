@@ -25,6 +25,16 @@ const UserSchema = new mongoose.Schema({
     default: 'ACTIVE' 
   },
 
+  // Patient Safety & Health Profile (allergies, conditions, medications)
+  healthProfile: {
+    bloodGroup: { type: String, default: '' },
+    allergies: [{ type: String }],
+    chronicConditions: [{ type: String }],
+    currentMedications: [{ type: String }],
+    emergencyContact: { type: String, default: '' },
+    updatedAt: { type: Date }
+  },
+
   // Doctor specific fields
   specialty: { type: String, default: 'General' },
   bio: { type: String, default: '' },

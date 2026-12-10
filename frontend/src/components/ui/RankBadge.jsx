@@ -1,5 +1,6 @@
 import React from 'react';
-import { Award, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Award, Sparkles } from 'lucide-react';
+import { parseRankLevel } from './rankUtils';
 
 const RANK_METADATA = {
   1: { level: 1, label: 'Level 1', legacyLabel: 'Plus 1', symbol: '+', title: 'Entry Contributor', patientLabel: 'Verified Doctor (Level 1)' },
@@ -10,20 +11,6 @@ const RANK_METADATA = {
   6: { level: 6, label: 'Level 6', legacyLabel: 'Plus 6', symbol: '++++++', title: 'Distinguished Contributor', patientLabel: 'Distinguished Specialist (Level 6)' },
   7: { level: 7, label: 'Level 7', legacyLabel: 'Plus 7', symbol: '+++++++', title: 'Elite Contributor', patientLabel: 'Elite Specialist (Level 7)' },
   8: { level: 8, label: 'Level 8', legacyLabel: 'Plus 8', symbol: '++++++++', title: 'Master Contributor', patientLabel: 'Master Specialist (Level 8)' },
-};
-
-export const parseRankLevel = (rankString) => {
-  if (!rankString) return 1;
-  if (typeof rankString === 'number') return Math.max(1, Math.min(8, rankString));
-  
-  // Extract number from "Plus 3" or count '+' symbols
-  const match = rankString.match(/plus\s*(\d)/i);
-  if (match) return parseInt(match[1], 10);
-  
-  const plusCount = (rankString.match(/\+/g) || []).length;
-  if (plusCount > 0) return Math.min(8, plusCount);
-
-  return 1;
 };
 
 const RankBadge = ({ 

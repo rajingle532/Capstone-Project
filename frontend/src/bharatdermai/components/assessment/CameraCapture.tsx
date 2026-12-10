@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { Camera } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 
 interface CameraCaptureProps {
   onCapture: (file: File) => void;

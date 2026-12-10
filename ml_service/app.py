@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import os
@@ -412,15 +413,17 @@ def score_conditions_multimodal(
         raw_score = max(0.01, base_vision + concept_score + meta_score)
         scored.append((prof, raw_score, base_vision, concept_score, meta_score))
 
-    total = sum(item[1] for item in scored) or 1.0
     scored.sort(key=lambda x: x[1], reverse=True)
+    top_candidates = scored[:3]
+    total = sum(item[1] for item in top_candidates) or 1.0
 
     results = []
-    for rank_idx, (prof, raw_score, base_v, c_score, m_score) in enumerate(scored[:3]):
+    for rank_idx, (prof, raw_score, base_v, c_score, m_score) in enumerate(top_candidates):
         norm_pct = round((raw_score / total) * 100)
-        if rank_idx == 0 and norm_pct >= 42:
+        top_main_conf = main_probs.get(prof["main_class"], 0.0)
+        if (rank_idx == 0 and (norm_pct >= 45 or top_main_conf >= 0.45)):
             conf_label = "High Signal"
-        elif norm_pct >= 24:
+        elif norm_pct >= 28 or top_main_conf >= 0.25:
             conf_label = "Moderate Signal"
         else:
             conf_label = "Low Signal"
@@ -438,6 +441,75 @@ def score_conditions_multimodal(
         })
 
     return results
+
+
+def _norm01(arr: np.ndarray) -> np.ndarray:
+    lo = float(arr.min())
+    hi = float(arr.max())
+    if hi - lo < 1e-6:
+        return np.zeros_like(arr, dtype=np.float32)
+    return ((arr - lo) / (hi - lo)).astype(np.float32)
+
+
+def generate_cbm_saliency_overlay(
+    spatial_feats: torch.Tensor,
+    concept_model: torch.nn.Module,
+    label_model: torch.nn.Module,
+    top_class_idx: int,
+    orig_size: tuple,
+) -> Optional[str]:
+    """
+    Computes an explainable Concept-Bottleneck Class Activation Map (CBM-CAM)
+    over the Swin Transformer spatial feature grid and encodes a transparent
+    RGBA heatmap overlay PNG matching the original image aspect ratio.
+    """
+    try:
+        if spatial_feats.ndim != 3:
+            return None
+
+        linear_concept = next(
+            (m for m in concept_model.fc.modules() if isinstance(m, torch.nn.Linear)),
+            None,
+        )
+        energy_np = spatial_feats.norm(dim=-1).detach().cpu().numpy()
+
+        if linear_concept is not None and hasattr(label_model, "fc"):
+            w_label = label_model.fc.weight[top_class_idx].detach()
+            cam_vec = torch.matmul(w_label, linear_concept.weight.detach())
+            cls_np = torch.relu(torch.matmul(spatial_feats, cam_vec)).detach().cpu().numpy()
+            heat_grid = 0.72 * _norm01(cls_np) + 0.28 * _norm01(energy_np)
+        else:
+            heat_grid = _norm01(energy_np)
+
+        heat_grid = np.power(np.clip(_norm01(heat_grid), 0.0, 1.0), 1.35)
+
+        orig_w, orig_h = max(1, int(orig_size[0])), max(1, int(orig_size[1]))
+        scale = min(1.0, 360.0 / float(max(orig_w, orig_h)))
+        out_w = max(64, int(round(orig_w * scale)))
+        out_h = max(64, int(round(orig_h * scale)))
+
+        heat_img = Image.fromarray((heat_grid * 255.0).astype(np.uint8), mode="L").resize(
+            (out_w, out_h), Image.Resampling.BICUBIC
+        )
+        h = np.asarray(heat_img, dtype=np.float32) / 255.0
+
+        # Smooth perceptually clear cyan -> amber -> crimson clinical heatmap colormap
+        r = np.clip((h - 0.30) / 0.40, 0.0, 1.0) * 255.0
+        g = np.where(
+            h < 0.55,
+            np.clip(h / 0.55, 0.0, 1.0) * 210.0,
+            np.clip(1.0 - (h - 0.55) / 0.45, 0.0, 1.0) * 210.0,
+        )
+        b = np.clip(1.0 - (h - 0.15) / 0.45, 0.0, 1.0) * 220.0
+        alpha = np.where(h < 0.18, 0.0, np.clip((h - 0.18) / 0.82, 0.0, 1.0) * 172.0)
+
+        rgba = np.stack([r, g, b, alpha], axis=-1).astype(np.uint8)
+        overlay = Image.fromarray(rgba, mode="RGBA")
+        buf = io.BytesIO()
+        overlay.save(buf, format="PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return None
 
 
 @app.get("/health")
@@ -480,12 +552,25 @@ async def assess_skin_image(
     x_batch = torch.stack([x_orig, x_flip], dim=0).to(device)
 
     with torch.no_grad():
-        c_probs_batch, c_logits_batch = state["concept_model"](x_batch)
+        backbone = state["concept_model"].backbone
+        spatial_feats_batch = backbone.forward_features(x_batch)
+        pooled_feats_batch = backbone.forward_head(spatial_feats_batch)
+        c_logits_batch = state["concept_model"].fc(pooled_feats_batch)
+        c_probs_batch = torch.sigmoid(c_logits_batch)
         c_probs_t = c_probs_batch.mean(dim=0, keepdim=True)
         c_logits_t = c_logits_batch.mean(dim=0, keepdim=True)
 
         main_logits_batch = state["label_model"](c_logits_batch) / max(state["temperature"], 1e-3)
         main_probs_t = torch.softmax(main_logits_batch.mean(dim=0, keepdim=True), dim=1)[0]
+
+        top_main_idx = int(torch.argmax(main_probs_t).item())
+        saliency_map_url = generate_cbm_saliency_overlay(
+            spatial_feats_batch[0],
+            state["concept_model"],
+            state["label_model"],
+            top_main_idx,
+            pil_img.size,
+        )
 
         sub_probs: Dict[str, float] = {}
         if state["sublabel_model"] is not None:
@@ -575,6 +660,7 @@ async def assess_skin_image(
         "recommendedNextSteps": next_steps,
         "mainClassProbabilities": {k: round(v, 4) for k, v in sorted(main_probs.items(), key=lambda x: x[1], reverse=True)[:4]},
         "topConcepts": [{"name": k, "probability": v} for k, v in top_concepts],
+        "saliencyMapUrl": saliency_map_url,
         "disclaimer": (
             f"REAL AI VISION PRE-SCREEN ({model_id}): Outputs reflect Swin Transformer + 96-Concept Bottleneck predictions combined with your symptom answers. This is clinical decision support and NOT a confirmed diagnosis."
         ),

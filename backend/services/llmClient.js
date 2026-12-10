@@ -117,10 +117,8 @@ async function callGeminiGenerate({
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const model = (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const primaryModel = (process.env.GEMINI_MODEL || 'gemini-3-flash-preview').trim();
+  const candidateModels = [...new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'])];
 
   const makePayload = (disableThinking) => {
     const body = {
@@ -138,53 +136,64 @@ async function callGeminiGenerate({
     return body;
   };
 
-  let resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(makePayload(true)),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  let lastErr = null;
+  let quotaErr = null;
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
+    const hasMoreCandidates = i < candidateModels.length - 1;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  // Fallback gracefully if a specific Gemini model rejects thinkingConfig
-  if (resp.status === 400) {
-    const errText = await parseErrorBody(resp);
-    if (/thinking/i.test(errText)) {
+    let resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(makePayload(true)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    // Retry without thinkingConfig if a model rejects it (HTTP 400)
+    if (resp.status === 400) {
+      await resp.text().catch(() => '');
       resp = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(makePayload(false)),
         signal: AbortSignal.timeout(timeoutMs),
       });
-    } else {
-      const err = new Error(errText);
-      err.status = 400;
-      throw err;
     }
+
+    if (!resp.ok) {
+      const msg = await parseErrorBody(resp);
+      const err = new Error(msg);
+      err.status = resp.status;
+      if (resp.status === 429 && !quotaErr) quotaErr = err;
+      lastErr = err;
+      if (hasMoreCandidates && [400, 404, 429, 503].includes(resp.status)) {
+        continue;
+      }
+      throw quotaErr || err;
+    }
+
+    const data = await resp.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text = parts
+      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+
+    if (!text) {
+      const finishReason = data?.candidates?.[0]?.finishReason || 'EMPTY_RESPONSE';
+      const err = new Error(`Gemini returned empty output (${finishReason})`);
+      err.status = 502;
+      throw quotaErr || err;
+    }
+
+    recordSuccess('gemini', model);
+    return { text, provider: 'gemini', model };
   }
 
-  if (!resp.ok) {
-    const msg = await parseErrorBody(resp);
-    const err = new Error(msg);
-    err.status = resp.status;
-    throw err;
-  }
-
-  const data = await resp.json();
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const text = parts
-    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-    .join('')
-    .trim();
-
-  if (!text) {
-    const finishReason = data?.candidates?.[0]?.finishReason || 'EMPTY_RESPONSE';
-    const err = new Error(`Gemini returned empty output (${finishReason})`);
-    err.status = 502;
-    throw err;
-  }
-
-  recordSuccess('gemini', model);
-  return { text, provider: 'gemini', model };
+  throw quotaErr || lastErr || new Error('All configured Gemini models failed');
 }
 
 async function callOpenAICompatible({

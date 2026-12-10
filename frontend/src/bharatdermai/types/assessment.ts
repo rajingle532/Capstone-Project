@@ -54,6 +54,7 @@ export interface AssessmentResult {
   id: string;
   createdAt: string;
   imageUrl: string;
+  saliencyMapUrl?: string;
   imageName: string;
   patientInfo: PatientInformation;
   status: AssessmentStatus;

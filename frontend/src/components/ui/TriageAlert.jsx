@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, PhoneCall, ExternalLink, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, PhoneCall, ExternalLink } from 'lucide-react';
 
 const TriageAlert = ({ 
   isEmergency = false, 

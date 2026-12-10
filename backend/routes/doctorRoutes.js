@@ -40,6 +40,42 @@ router.get('/available', async (req, res) => {
 });
 
 /**
+ * Get WebRTC STUN/TURN ICE configuration for live video consultations
+ * Authenticated users receive STUN relays + optional production TURN credentials from environment.
+ */
+router.get('/ice-config', authenticateToken, (req, res) => {
+  const rawStun = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  const iceServers = rawStun.map((urls) => ({ urls }));
+
+  const turnUrls = (process.env.TURN_URL || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  if (turnUrls.length > 0) {
+    const turnEntry = {
+      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+    };
+    if (process.env.TURN_USERNAME?.trim()) {
+      turnEntry.username = process.env.TURN_USERNAME.trim();
+    }
+    if (process.env.TURN_CREDENTIAL?.trim()) {
+      turnEntry.credential = process.env.TURN_CREDENTIAL.trim();
+    }
+    iceServers.push(turnEntry);
+  }
+
+  return res.json({
+    iceServers,
+    turnConfigured: turnUrls.length > 0,
+  });
+});
+
+/**
  * Approve doctor (ADMIN only)
  */
 router.put('/:id/approve', authenticateToken, async (req, res) => {
@@ -202,7 +238,7 @@ router.post('/:id/book', authenticateToken, async (req, res) => {
     const doctor = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'DOCTOR', availability: 'AVAILABLE' },
       { $set: { availability: 'RESERVED' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!doctor) {
@@ -461,7 +497,7 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
     const doctor = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'DOCTOR' },
       { $set: { availability: 'AVAILABLE' }, $inc: { liveSessionsCount: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!doctor) {
@@ -498,7 +534,7 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
           title: '💬 Rate Your Live Consultation',
           message: `Your session with Dr. ${doctor.name} has concluded. Please provide feedback on helpfulness and communication.`,
           type: 'SESSION_FEEDBACK_REQUIRED',
-          link: '/patient'
+          link: '/patient/consultations'
         });
       }
     }

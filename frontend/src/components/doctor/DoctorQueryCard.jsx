@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import api from '../../api';
-import { useToast } from '../../context/ToastContext';
+import { useToast } from '../../context/useToast';
 import {
   AlertTriangle,
   AlertCircle,
@@ -125,6 +125,8 @@ const DoctorQueryCard = ({
   const [endorsingId, setEndorsingId] = useState(null);
   const [endorseNoteTargetId, setEndorseNoteTargetId] = useState(null);
   const [endorseNote, setEndorseNote] = useState('');
+  const [draftingScribe, setDraftingScribe] = useState(false);
+  const [scribeMeta, setScribeMeta] = useState(null);
 
   const isEmergency = Boolean(
     query.aiTriage?.isEmergency ||
@@ -173,6 +175,33 @@ const DoctorQueryCard = ({
       const trimmed = prev.trim();
       return trimmed ? `${trimmed}\n\n${templateText}` : templateText;
     });
+  };
+
+  const handleGenerateAiScribeDraft = async () => {
+    setDraftingScribe(true);
+    try {
+      const { data } = await api.post('/ai/doctor-draft', {
+        queryId: query._id,
+        title: query.title,
+        description: query.description,
+        category: query.category,
+        imageObservations: images.map((img) => img.aiObservation).filter(Boolean),
+        patientSafetyContext: query.patientSafetyContext || null,
+      });
+      if (data?.draftResponse) {
+        setReplyText(data.draftResponse);
+        setScribeMeta({
+          provider: data.provider,
+          allergyAlert: data.allergyAlert,
+          redFlagsChecklist: data.redFlagsChecklist || [],
+        });
+        toast.success('AI Scribe drafted structured clinical reply — review & edit before publishing.');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.error || 'Could not generate AI clinical draft.');
+    } finally {
+      setDraftingScribe(false);
+    }
   };
 
   const handleSubmitResponse = async (e) => {
@@ -432,6 +461,38 @@ const DoctorQueryCard = ({
           </div>
         )}
 
+        {/* Privacy-Safe Patient Allergy & Health Safety Strip */}
+        {(query.patientSafetyContext?.allergies?.length > 0 ||
+          query.patientSafetyContext?.chronicConditions?.length > 0 ||
+          query.patientSafetyContext?.currentMedications?.length > 0) && (
+          <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-300 text-xs text-amber-950 space-y-1">
+            <div className="font-bold flex items-center gap-1.5 text-amber-900">
+              <Shield className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span>Patient Clinical Safety Profile</span>
+              {query.patientSafetyContext?.bloodGroup && (
+                <span className="px-1.5 py-0.5 rounded bg-white border border-amber-300 text-[10px] font-extrabold">
+                  {query.patientSafetyContext.bloodGroup}
+                </span>
+              )}
+            </div>
+            {query.patientSafetyContext?.allergies?.length > 0 && (
+              <div className="font-bold text-rose-800">
+                Allergies: {query.patientSafetyContext.allergies.join(', ')}
+              </div>
+            )}
+            {query.patientSafetyContext?.chronicConditions?.length > 0 && (
+              <div className="text-amber-900">
+                Conditions: {query.patientSafetyContext.chronicConditions.join(', ')}
+              </div>
+            )}
+            {query.patientSafetyContext?.currentMedications?.length > 0 && (
+              <div className="text-amber-900">
+                Active Meds: {query.patientSafetyContext.currentMedications.join(', ')}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Attached Diagnostic Photos */}
         {images.length > 0 && (
           <div className="space-y-2 pt-1">
@@ -619,11 +680,32 @@ const DoctorQueryCard = ({
               </button>
             </div>
 
-            {/* Quick Structured Clinical Frameworks */}
+            {/* Quick Structured Clinical Frameworks + AI Clinical Scribe */}
             <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                Structured Clinical Sections (Auto-Formatted for Patient):
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Structured Clinical Sections (Auto-Formatted for Patient):
+                </span>
+                <button
+                  type="button"
+                  disabled={draftingScribe}
+                  onClick={handleGenerateAiScribeDraft}
+                  className="px-3 py-1 rounded-lg bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer disabled:opacity-60"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{draftingScribe ? 'Drafting Scribe...' : 'Draft with AI Scribe'}</span>
+                </button>
+              </div>
+              {scribeMeta && (
+                <div className="p-2 rounded-lg bg-purple-50 border border-purple-200 text-[11px] text-purple-900 flex flex-wrap items-center justify-between gap-1">
+                  <span>
+                    <strong>AI Scribe Draft ({scribeMeta.provider})</strong> — verify before publishing.
+                  </span>
+                  {scribeMeta.allergyAlert && (
+                    <span className="font-bold text-rose-700">{scribeMeta.allergyAlert}</span>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {CLINICAL_TEMPLATES.map((tmpl, idx) => (
                   <button

@@ -8,6 +8,7 @@ const AuditEventSchema = new mongoose.Schema({
     required: true,
     enum: [
       'USER_REGISTERED',
+      'HEALTH_PROFILE_UPDATED',
       'DOCTOR_CREDENTIALS_SUBMITTED',
       'DOCTOR_VERIFIED',
       'DOCTOR_REJECTED',

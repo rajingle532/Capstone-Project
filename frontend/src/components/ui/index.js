@@ -1,4 +1,5 @@
-export { default as RankBadge, parseRankLevel } from './RankBadge';
+export { default as RankBadge } from './RankBadge';
+export { parseRankLevel } from './rankUtils';
 export { default as CategoryBadge } from './CategoryBadge';
 export { default as TriageAlert } from './TriageAlert';
 export { default as Modal } from './Modal';

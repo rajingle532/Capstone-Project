@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Flag, AlertTriangle } from 'lucide-react';
 import api from '../api';
-import { useToast } from '../context/ToastContext';
+import { useToast } from '../context/useToast';
 import { Modal, Button } from './ui';
 
 const REASON_OPTIONS = [

@@ -18,7 +18,7 @@ archive*/
 DataSet3*/
 dataverse_files/
 ddidiversedermatologyimages/
-ml_service/external_datasets/
+ml_service/external_datasets/*
 !ml_service/external_datasets/README.md
 ByteMed_Colab/dataverse_files/
 *.zip
@@ -65,4 +65,4 @@ Thumbs.db
 
 # Local Database
 backend/data/
-data/
+/data/

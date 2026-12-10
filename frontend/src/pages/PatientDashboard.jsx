@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
@@ -226,7 +226,7 @@ function compressImageToDataUrl(file, maxDim = 1200, quality = 0.82) {
 }
 
 const PatientDashboard = () => {
-  const { user } = useContext(AuthContext);
+  const { user, updateUser } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -319,10 +319,56 @@ const PatientDashboard = () => {
   const [showVerifiedExplainer, setShowVerifiedExplainer] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
 
+  // Patient Health & Allergy Safety Profile modal states
+  const [safetyModalOpen, setSafetyModalOpen] = useState(false);
+  const [safetyBloodGroup, setSafetyBloodGroup] = useState('');
+  const [safetyAllergies, setSafetyAllergies] = useState('');
+  const [safetyConditions, setSafetyConditions] = useState('');
+  const [safetyMedications, setSafetyMedications] = useState('');
+  const [safetyEmergencyContact, setSafetyEmergencyContact] = useState('');
+  const [savingSafety, setSavingSafety] = useState(false);
+
+  const openSafetyModal = () => {
+    const hp = user?.healthProfile || {};
+    setSafetyBloodGroup(hp.bloodGroup || '');
+    setSafetyAllergies(Array.isArray(hp.allergies) ? hp.allergies.join(', ') : '');
+    setSafetyConditions(Array.isArray(hp.chronicConditions) ? hp.chronicConditions.join(', ') : '');
+    setSafetyMedications(Array.isArray(hp.currentMedications) ? hp.currentMedications.join(', ') : '');
+    setSafetyEmergencyContact(hp.emergencyContact || '');
+    setSafetyModalOpen(true);
+  };
+
+  const handleSaveSafetyProfile = async (e) => {
+    e.preventDefault();
+    setSavingSafety(true);
+    try {
+      const { data } = await api.put('/auth/health-profile', {
+        bloodGroup: safetyBloodGroup,
+        allergies: safetyAllergies,
+        chronicConditions: safetyConditions,
+        currentMedications: safetyMedications,
+        emergencyContact: safetyEmergencyContact,
+      });
+      if (data?.user?.healthProfile) {
+        updateUser({ healthProfile: data.user.healthProfile });
+      }
+      toast.success('Allergy & health safety profile saved cleanly!');
+      setSafetyModalOpen(false);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Unable to save health safety profile.');
+    } finally {
+      setSavingSafety(false);
+    }
+  };
+
+  const rawUserName = user?.name || '';
+  const currentUserIdStr = user?.id ? user.id.toString() : '';
+
   const patientFirstName = useMemo(() => {
-    if (!user?.name) return 'Alice';
-    return user.name.trim().split(' ')[0];
-  }, [user?.name]);
+    const trimmed = rawUserName.trim();
+    if (!trimmed) return 'Alice';
+    return trimmed.split(' ')[0];
+  }, [rawUserName]);
 
   // Live AI Routing & Urgency Preview (non-blocking)
   useEffect(() => {
@@ -331,7 +377,6 @@ const PatientDashboard = () => {
       .map((f) => f.aiObservation || (!f.analyzing ? f.name : ''))
       .filter(Boolean);
     if (cleanText.length < 30 && !attachedFiles.some((f) => f.aiObservation)) {
-      setTriagePreview(null);
       return;
     }
 
@@ -401,18 +446,43 @@ const PatientDashboard = () => {
   };
 
   useEffect(() => {
-    fetchQueries();
-    fetchAvailableDoctors();
-    const interval = setInterval(fetchAvailableDoctors, 6000);
+    let active = true;
+    const syncQueries = async () => {
+      try {
+        const url =
+          selectedCategory === 'All'
+            ? '/queries'
+            : `/queries?category=${encodeURIComponent(selectedCategory)}`;
+        const { data } = await api.get(url);
+        if (active) setQueries(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Error fetching queries:', err);
+      } finally {
+        if (active) setLoadingQueries(false);
+      }
+    };
+    const syncAvailableDoctors = async () => {
+      try {
+        const { data } = await api.get('/doctors/available');
+        if (active) setAvailableDoctors(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error('Error fetching available doctors:', err);
+      }
+    };
+
+    syncQueries();
+    syncAvailableDoctors();
+    const interval = setInterval(syncAvailableDoctors, 6000);
 
     const socket = getSocket();
-    const onQueriesSync = () => fetchQueries();
-    const onDoctorsSync = () => fetchAvailableDoctors();
+    const onQueriesSync = () => syncQueries();
+    const onDoctorsSync = () => syncAvailableDoctors();
     socket.on('response:created', onQueriesSync);
     socket.on('query:updated', onQueriesSync);
     socket.on('doctors:updated', onDoctorsSync);
 
     return () => {
+      active = false;
       clearInterval(interval);
       socket.off('response:created', onQueriesSync);
       socket.off('query:updated', onQueriesSync);
@@ -785,7 +855,7 @@ const PatientDashboard = () => {
     } else if (feedFilter === 'my') {
       result = result.filter((q) => {
         const pId = q.patientId?._id || q.patientId;
-        return pId && user?.id && pId.toString() === user.id.toString();
+        return pId && currentUserIdStr && pId.toString() === currentUserIdStr;
       });
     }
 
@@ -802,26 +872,31 @@ const PatientDashboard = () => {
     }
 
     return result;
-  }, [queries, searchQuery, feedFilter, sortBy, user?.id]);
+  }, [queries, searchQuery, feedFilter, sortBy, currentUserIdStr]);
 
   const myInquiriesCount = useMemo(() => {
     return queries.filter((q) => {
       const pId = q.patientId?._id || q.patientId;
-      return pId && user?.id && pId.toString() === user.id.toString();
+      return pId && currentUserIdStr && pId.toString() === currentUserIdStr;
     }).length;
-  }, [queries, user?.id]);
+  }, [queries, currentUserIdStr]);
 
   const myAnsweredCount = useMemo(() => {
     return queries.filter((q) => {
       const pId = q.patientId?._id || q.patientId;
       return (
         pId &&
-        user?.id &&
-        pId.toString() === user.id.toString() &&
+        currentUserIdStr &&
+        pId.toString() === currentUserIdStr &&
         (q.status === 'ANSWERED' || q.status === 'RESOLVED')
       );
     }).length;
-  }, [queries, user?.id]);
+  }, [queries, currentUserIdStr]);
+
+  const visibleTriagePreview =
+    description.trim().length >= 30 || attachedFiles.some((f) => f.aiObservation)
+      ? triagePreview
+      : null;
 
   const activeDoctor = availableDoctors[selectedDocIndex] || availableDoctors[0];
   const numericSeverity = Number(severity);
@@ -1348,18 +1423,19 @@ const PatientDashboard = () => {
                       </div>
 
                       {/* Live AI Clinical Routing Preview Pill */}
-                      {triagePreview && (
+                      {visibleTriagePreview && (
                         <div className="p-3 rounded-xl bg-purple-50/75 border border-purple-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex items-center space-x-2">
                             <Sparkles className="w-4 h-4 text-[#5B2BE0] shrink-0" />
                             <span className="font-semibold text-slate-700">AI Routing Preview:</span>
-                            <CategoryBadge category={triagePreview.predictedCategory} size="xs" />
+                            <CategoryBadge category={visibleTriagePreview.predictedCategory} size="xs" />
                           </div>
                           <span
-                            className={`font-medium ${triagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
-                              }`}
+                            className={`font-medium ${
+                              visibleTriagePreview.isEmergency ? 'text-rose-700 font-bold' : 'text-slate-600'
+                            }`}
                           >
-                            {triagePreview.safetySignal}
+                            {visibleTriagePreview.safetySignal}
                           </span>
                         </div>
                       )}
@@ -1398,6 +1474,11 @@ const PatientDashboard = () => {
                                           {file.visionCategory}
                                         </span>
                                       )}
+                                      {file.visionProvider === 'bharatderm-swin-cbm' && !file.analyzing && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                          Swin-CBM Real ML
+                                        </span>
+                                      )}
                                     </div>
                                     {file.analyzing ? (
                                       <p className="text-[11px] text-teal-700 flex items-center gap-1.5 font-medium">
@@ -1405,7 +1486,7 @@ const PatientDashboard = () => {
                                         Running AI visual triage...
                                       </p>
                                     ) : file.aiObservation ? (
-                                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-3">
                                         {file.aiObservation}
                                       </p>
                                     ) : null}
@@ -2638,6 +2719,101 @@ const PatientDashboard = () => {
         </Modal>
       )}
 
+      {safetyModalOpen && (
+        <Modal
+          variant="light"
+          isOpen={true}
+          onClose={() => setSafetyModalOpen(false)}
+          title="Health & Allergy Safety Profile"
+          subtitle="Auto-attached safely to your AI Copilot chats & doctor inquiries (even when posting anonymously)"
+        >
+          <form onSubmit={handleSaveSafetyProfile} className="space-y-3.5 text-slate-800 text-xs sm:text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Blood Group</label>
+                <select
+                  value={safetyBloodGroup}
+                  onChange={(e) => setSafetyBloodGroup(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                >
+                  <option value="">Not specified</option>
+                  {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                    <option key={bg} value={bg}>{bg}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Emergency Contact</label>
+                <input
+                  type="text"
+                  value={safetyEmergencyContact}
+                  onChange={(e) => setSafetyEmergencyContact(e.target.value)}
+                  placeholder="Name & phone (e.g., Sister +91-98xxx)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-rose-800 mb-1">
+                Drug / Food Allergies (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={safetyAllergies}
+                onChange={(e) => setSafetyAllergies(e.target.value)}
+                placeholder="e.g., Penicillin, Sulfa drugs, Ibuprofen, Peanuts"
+                className="w-full px-3 py-2 rounded-xl bg-rose-50/40 border border-rose-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Chronic Conditions (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={safetyConditions}
+                onChange={(e) => setSafetyConditions(e.target.value)}
+                placeholder="e.g., Asthma, Type 2 Diabetes, Hypertension"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Current Medications (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={safetyMedications}
+                onChange={(e) => setSafetyMedications(e.target.value)}
+                placeholder="e.g., Metformin 500mg, Cetirizine 10mg"
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSafetyModalOpen(false)}
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingSafety}
+                className="min-h-[40px] px-5 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {savingSafety ? 'Saving...' : 'Save Safety Profile'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
       {previewImage && (
         <Modal
           variant="light"
@@ -2708,15 +2884,27 @@ const ResponsesSection = ({ queryId }) => {
   };
 
   useEffect(() => {
-    fetchResponses();
+    let active = true;
+    const syncResponses = async () => {
+      try {
+        const { data } = await api.get(`/responses/query/${queryId}`);
+        if (active) setResponses(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    syncResponses();
     const socket = getSocket();
     const onResponseCreated = (payload) => {
       if (!payload?.queryId || payload.queryId === queryId) {
-        fetchResponses();
+        syncResponses();
       }
     };
     socket.on('response:created', onResponseCreated);
     return () => {
+      active = false;
       socket.off('response:created', onResponseCreated);
     };
   }, [queryId]);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { AuthContext } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
+import { AuthContext } from '../context/authContextStore';
+import { useToast } from '../context/useToast';
 import api from '../api';
 import Navbar from '../components/Navbar';
 import { useNavigate } from 'react-router-dom';
@@ -48,8 +48,32 @@ const Leaderboard = () => {
   };
 
   useEffect(() => {
-    fetchDoctors();
-  }, []);
+    let active = true;
+    const load = async () => {
+      try {
+        const { data } = await api.get('/doctors');
+        if (!active) return;
+        const sorted = [...data].sort((a, b) => {
+          const rankA = parseRankLevel(a.plusRank);
+          const rankB = parseRankLevel(b.plusRank);
+          if (rankB !== rankA) return rankB - rankA;
+          const avgA = a.ratingCount ? a.ratingSum / a.ratingCount : 0;
+          const avgB = b.ratingCount ? b.ratingSum / b.ratingCount : 0;
+          return avgB - avgA;
+        });
+        setDoctors(sorted);
+      } catch (err) {
+        console.error(err);
+        if (active) toast.error('Could not load specialists directory');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, [toast]);
 
   const handleBookDoctor = async (doctorId) => {
     setBookingDocId(doctorId);

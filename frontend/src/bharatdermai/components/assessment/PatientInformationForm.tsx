@@ -5,7 +5,7 @@ import {
   PatientInformation,
   SymptomAnswer,
 } from '../../types/assessment';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/languageContextStore';
 import EmergencySafetyAlert from '../common/EmergencySafetyAlert';
 
 interface PatientInformationFormProps {

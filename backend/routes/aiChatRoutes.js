@@ -1,6 +1,9 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
-const { authenticateToken } = require('../middleware/auth');
+const Query = require('../models/Query');
+const { authenticateToken, requireRole } = require('../middleware/auth');
 const { analyzeQuery } = require('../services/aiService');
 const { generateChatCompletion, generateStructuredJson, getLlmStatus } = require('../services/llmClient');
 
@@ -237,6 +240,7 @@ function formatAssessmentForPrompt(assessmentContext) {
 async function callExternalClinicalLLM({
   messages,
   assessmentContext,
+  healthProfile = null,
   style,
   triageResult,
   imageBase64 = null,
@@ -249,6 +253,13 @@ async function callExternalClinicalLLM({
       ? 'Respond in natural, clear Hinglish (Roman Hindi mixed with clear medical English terms), easy for an Indian patient to understand.'
       : 'Respond in clear, empathetic, patient-friendly English.';
 
+  const hpParts = [];
+  if (healthProfile?.allergies?.length) hpParts.push(`Known Allergies: ${healthProfile.allergies.join(', ')}`);
+  if (healthProfile?.chronicConditions?.length) hpParts.push(`Chronic Conditions: ${healthProfile.chronicConditions.join(', ')}`);
+  if (healthProfile?.currentMedications?.length) hpParts.push(`Current Medications: ${healthProfile.currentMedications.join(', ')}`);
+  if (healthProfile?.bloodGroup) hpParts.push(`Blood Group: ${healthProfile.bloodGroup}`);
+  const safetyContextStr = hpParts.length ? hpParts.join(' | ') : 'None disclosed.';
+
   const systemPrompt = [
     'You are ByteMed AI Clinical Copilot — a cautious, supportive pre-consultation triage and patient education assistant (never a replacement for a licensed doctor).',
     styleInstruction,
@@ -258,7 +269,9 @@ async function callExternalClinicalLLM({
     '3. Keep answers structured, concise (under 240 words), with bullet points when helpful.',
     '4. Ask at most 2 focused clarifying questions if duration, severity, triggers, or prior creams/medicines are still missing.',
     '5. When a Skin Check AI assessment or patient photo is attached, explain what the top differential probabilities and visual concepts mean in plain language, warn against unprescribed steroid combination creams, and suggest sending the summary to a verified ByteMed dermatologist.',
+    '6. Respect any disclosed Patient Health Safety Profile (never suggest remedies/OTC options conflicting with their allergies or chronic conditions).',
     `Safety Triage Signal: category=${triageResult.predictedCategory}, urgency=${triageResult.urgencyLevel}, emergency=${triageResult.isEmergency}`,
+    `Patient Health Safety Profile: ${safetyContextStr}`,
     `Attached Skin Assessment Context:\n${formatAssessmentForPrompt(assessmentContext)}`,
   ].join('\n');
 
@@ -664,6 +677,7 @@ router.post('/chat', authenticateToken, async (req, res) => {
       llmResult = await callExternalClinicalLLM({
         messages: sanitizedMessages,
         assessmentContext,
+        healthProfile: req.user?.healthProfile || null,
         style,
         triageResult,
         imageBase64: cleanImageBase64,
@@ -726,6 +740,148 @@ const VISION_CATEGORIES = new Set([
   'Ophthalmology',
 ]);
 
+// GET /api/ai/ml-health — Probe local fine-tuned PyTorch Swin-CBM dermatology service
+router.get('/ml-health', async (req, res) => {
+  const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+  try {
+    const mlRes = await fetch(`${mlUrl}/health`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!mlRes.ok) {
+      return res.json({ online: false, status: 'OFFLINE', mlUrl });
+    }
+    const data = await mlRes.json();
+    return res.json({
+      online: data?.status === 'ONLINE',
+      ...data,
+    });
+  } catch (err) {
+    return res.json({
+      online: false,
+      status: 'OFFLINE',
+      error: err.message,
+    });
+  }
+});
+
+// GET /api/ai/fairness-benchmark — Clinical AI Equity & Holdout Evaluation Metrics (Admin / Moderator)
+router.get('/fairness-benchmark', authenticateToken, requireRole('ADMIN', 'MODERATOR'), async (req, res) => {
+  try {
+    const reportPath =
+      process.env.BENCHMARK_REPORT_PATH ||
+      path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+    if (!fs.existsSync(reportPath)) {
+      return res.status(404).json({
+        available: false,
+        message: 'Fairness benchmark report not found. Run evaluate_checkpoints.py first.',
+      });
+    }
+
+    const raw = await fs.promises.readFile(reportPath, 'utf-8');
+    const report = JSON.parse(raw);
+
+    const fstEntries = Object.entries(report.fitzpatrickFairness || {});
+    const mstEntries = Object.entries(report.monkSkinToneFairness || {});
+
+    const weightedMean = (entries) => {
+      let totalN = 0;
+      let weightedSum = 0;
+      for (const [, val] of entries) {
+        const count = Number(val?.count || 0);
+        const acc = Number(val?.accuracy || 0);
+        totalN += count;
+        weightedSum += count * acc;
+      }
+      return totalN > 0 ? Number((weightedSum / totalN).toFixed(4)) : null;
+    };
+
+    const darkerFst = fstEntries.filter(([k]) => /FST\s*[56]/i.test(k));
+    const darkerMst = mstEntries.filter(([k]) => /MST\s*[678]/i.test(k));
+    const fstAccs = fstEntries.map(([, v]) => Number(v?.accuracy || 0));
+    const mstAccs = mstEntries.map(([, v]) => Number(v?.accuracy || 0));
+
+    let liveMl = { online: false, status: 'OFFLINE' };
+    const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    try {
+      const mlRes = await fetch(`${mlUrl}/health`, { signal: AbortSignal.timeout(1500) });
+      if (mlRes.ok) {
+        const data = await mlRes.json();
+        liveMl = { online: data?.status === 'ONLINE', ...data };
+      }
+    } catch {
+      // Non-blocking runtime check
+    }
+
+    return res.json({
+      available: true,
+      report,
+      derived: {
+        darkerFitzpatrickParity: weightedMean(darkerFst),
+        darkerMonkParity: weightedMean(darkerMst),
+        fitzpatrickSpread: fstAccs.length ? Number((Math.max(...fstAccs) - Math.min(...fstAccs)).toFixed(4)) : 0,
+        monkSpread: mstAccs.length ? Number((Math.max(...mstAccs) - Math.min(...mstAccs)).toFixed(4)) : 0,
+        confidenceAbstentionGate: 0.30,
+      },
+      liveMl,
+      evaluatedAt: (await fs.promises.stat(reportPath)).mtime.toISOString(),
+    });
+  } catch (err) {
+    console.error('[Fairness Benchmark Read Error]:', err);
+    return res.status(500).json({ error: 'Unable to load skin-tone fairness benchmark report.' });
+  }
+});
+
+// POST /api/ai/derm-assess — Authenticated backend proxy to PyTorch Swin-CBM microservice
+router.post('/derm-assess', authenticateToken, async (req, res) => {
+  try {
+    const { imageBase64, mimeType, filename = 'skin-check.jpg', patientInfo = {} } = req.body || {};
+    const rawStr = String(imageBase64 || '').trim();
+    const dataUrlMatch = rawStr.match(/^data:([^;]+);base64,(.+)$/s);
+    const cleanMime = String(mimeType || (dataUrlMatch ? dataUrlMatch[1] : 'image/jpeg'))
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const cleanB64 = (dataUrlMatch ? dataUrlMatch[2] : rawStr).replace(/\s+/g, '');
+
+    if (!cleanB64 || cleanB64.length < 32) {
+      return res.status(400).json({ error: 'Valid base64 image payload is required.' });
+    }
+    if (!cleanMime.startsWith('image/')) {
+      return res.status(400).json({ error: 'Uploaded file must be an image.' });
+    }
+
+    const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+    const form = new FormData();
+    form.append(
+      'file',
+      new Blob([Buffer.from(cleanB64, 'base64')], { type: cleanMime }),
+      String(filename || 'skin-check.jpg').slice(0, 120)
+    );
+    form.append('patientInfo', JSON.stringify(patientInfo || {}));
+
+    const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (!mlRes.ok) {
+      const errText = await mlRes.text().catch(() => '');
+      return res.status(502).json({
+        error: 'ML inference service returned an error.',
+        detail: errText.slice(0, 200),
+      });
+    }
+    const mlData = await mlRes.json();
+    return res.json(mlData);
+  } catch (err) {
+    return res.status(503).json({
+      error: 'Dermatology ML microservice is offline or unreachable.',
+      detail: err.message,
+    });
+  }
+});
+
 // POST /api/ai/vision-triage — Preliminary multimodal triage note for uploaded patient photos
 router.post('/vision-triage', authenticateToken, async (req, res) => {
   try {
@@ -753,45 +909,61 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
 
     // Layer A: Fast check against dedicated BharatDerm Swin-CBM microservice when online & skin-relevant
     const isNonSkinDoc = /\b(lab|report|blood|cbc|x-ray|xray|ecg|ekg|prescription|rx|mri|ct)\b/i.test(cleanContext);
+    let mlUnclearNotice = null;
     if (!isNonSkinDoc && typeof fetch === 'function' && typeof FormData !== 'undefined' && typeof Blob !== 'undefined') {
       const mlUrl = (process.env.ML_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
       try {
         const form = new FormData();
         form.append('file', new Blob([Buffer.from(cleanB64, 'base64')], { type: cleanMime }), cleanFilename);
+        if (cleanContext) {
+          form.append('patientInfo', JSON.stringify({ duration: cleanContext.slice(0, 120) }));
+        }
         const mlRes = await fetch(`${mlUrl}/v1/derm/assess`, {
           method: 'POST',
           body: form,
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(10000),
         });
         if (mlRes.ok) {
           const mlData = await mlRes.json();
           const topCond = Array.isArray(mlData?.possibleConditions) ? mlData.possibleConditions[0] : null;
-          const topMainProb = Number(Object.values(mlData?.mainClassProbabilities || {})[0] || 0);
-          if (
-            mlData?.status === 'Completed' &&
-            topCond &&
-            (topCond.confidenceLabel === 'High Signal' || topMainProb >= 0.55)
-          ) {
+          const topMainEntry = Object.entries(mlData?.mainClassProbabilities || {})[0];
+          const topMainName = topMainEntry?.[0] || '';
+          const topMainProb = Number(topMainEntry?.[1] || 0);
+          if (mlData?.status === 'Completed' && topCond && topMainProb >= 0.3) {
             const concepts = Array.isArray(mlData.topConcepts)
               ? mlData.topConcepts
-                  .map((c) => (typeof c === 'string' ? c : c.name || c.concept || '').replace(/^Descriptor_/, ''))
+                  .map((c) => (typeof c === 'string' ? c : c.name || c.concept || '').replace(/^(Descriptor_|Body_part_)/, ''))
                   .filter(Boolean)
                   .slice(0, 4)
                   .join(', ')
               : '';
-            const signalText = topCond.confidenceScoreText || topCond.confidenceLabel || `${Math.round(topMainProb * 100)}% score`;
+            const signalText =
+              topCond.confidenceScoreText ||
+              `${Math.round(topMainProb * 100)}% ${topMainName || 'confidence'}`;
             const condName = topCond.name || topCond.condition || 'skin finding';
-            const aiObservation = `Visual derm pre-screen suggests ${condName} (${signalText})${concepts ? `; observed features: ${concepts}` : ''}. Clinician verification required.`;
+            const aiObservation = `Swin-CBM Pre-Screen: Possible ${condName} (${signalText})${
+              concepts ? ` • Visual cues: ${concepts}` : ''
+            }. Clinician confirmation recommended.`;
             return res.json({
               aiObservation,
               predictedCategory: 'Dermatology',
               isUrgent: Boolean(mlData.isEmergencyOverride),
-              imageQuality: mlData.imageQuality || 'Adequate',
-              confidenceScore: Math.min(0.95, Math.max(0.4, topMainProb || 0.75)),
+              imageQuality: mlData.imageQuality || 'Good',
+              confidenceScore: Math.min(0.95, Math.max(0.35, topMainProb || 0.72)),
               provider: 'bharatderm-swin-cbm',
               model: mlData.modelName || 'Swin-CBM',
+              possibleConditions: mlData.possibleConditions.slice(0, 3),
+              topConcepts: mlData.topConcepts || [],
               analyzed: true,
             });
+          }
+          if (mlData?.status === 'Inconclusive' && mlData?.uncertaintyWarning) {
+            mlUnclearNotice = {
+              warning: mlData.uncertaintyWarning,
+              imageQuality: mlData.imageQuality || 'Unclear',
+              model: mlData.modelName || 'Swin-CBM',
+              topMainProb,
+            };
           }
         }
       } catch (_) {
@@ -856,7 +1028,20 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
       console.warn('[Vision Triage LLM Fallback]:', err.message);
     }
 
-    // Layer C: Deterministic safe offline fallback
+    // Layer C: ML uncertainty feedback (if local model saw unclear photo) or deterministic safe offline fallback
+    if (mlUnclearNotice) {
+      return res.json({
+        aiObservation: mlUnclearNotice.warning,
+        predictedCategory: 'Dermatology',
+        isUrgent: false,
+        imageQuality: mlUnclearNotice.imageQuality,
+        confidenceScore: Number((mlUnclearNotice.topMainProb || 0.25).toFixed(2)),
+        provider: 'bharatderm-swin-cbm',
+        model: mlUnclearNotice.model,
+        analyzed: false,
+      });
+    }
+
     const localTriage = analyzeQuery({ description: cleanContext || cleanFilename });
     return res.json({
       aiObservation: 'Attached by patient for visual clinical triage (automated vision unavailable — clinician review needed).',
@@ -872,6 +1057,176 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('[Vision Triage Error]:', error);
     return res.status(500).json({ error: 'Unable to analyze uploaded image.' });
+  }
+});
+
+/**
+ * POST /api/ai/doctor-draft
+ * Physician-only AI Clinical Scribe Copilot: drafts structured, allergy-aware clinical guidance
+ * with red-flag escalation & follow-up points for human doctor review before publishing.
+ */
+router.post('/doctor-draft', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+  try {
+    const {
+      queryId = null,
+      title = '',
+      description = '',
+      category = 'General Medicine',
+      imageObservations = [],
+      patientSafetyContext = null,
+      clinicalFocus = '',
+    } = req.body || {};
+
+    let qDoc = null;
+    if (queryId) {
+      qDoc = await Query.findById(queryId).lean();
+    }
+
+    const effectiveTitle = String(title || qDoc?.title || 'Patient Clinical Inquiry').trim();
+    const effectiveDesc = String(description || qDoc?.description || '').trim();
+    if (!effectiveDesc) {
+      return res.status(400).json({ error: 'Case description or queryId is required to draft clinical guidance.' });
+    }
+
+    const effectiveCategory = String(category || qDoc?.category || 'General Medicine').trim();
+    const obsList = Array.isArray(imageObservations) && imageObservations.length
+      ? imageObservations
+      : Array.isArray(qDoc?.media?.images)
+      ? qDoc.media.images.map((img) => img.aiObservation).filter(Boolean)
+      : [];
+    const safety = patientSafetyContext || qDoc?.patientSafetyContext || {};
+    const allergies = Array.isArray(safety?.allergies) ? safety.allergies : [];
+    const conditions = Array.isArray(safety?.chronicConditions) ? safety.chronicConditions : [];
+    const meds = Array.isArray(safety?.currentMedications) ? safety.currentMedications : [];
+
+    const allergyAlert = allergies.length
+      ? `ALLERGY ALERT: Patient reports sensitivity to ${allergies.join(', ')} — verify zero cross-reactivity before recommending medications.`
+      : null;
+
+    const triage = analyzeQuery({
+      title: effectiveTitle,
+      description: effectiveDesc,
+      transcript: qDoc?.media?.voice?.transcript || '',
+      imageObservations: obsList,
+    });
+
+    let draftPayload = null;
+    let provider = 'bytemed-doctor-scribe-fallback';
+    let model = 'ByteMed Clinical Scribe v1';
+    let fallbackUsed = true;
+
+    try {
+      const systemPrompt = [
+        'You are a clinical medical scribe assisting a licensed ByteMed physician drafting a patient response.',
+        'Your output is strictly a DRAFT for physician review and editing before publishing.',
+        'Include 4 clear sections: Clinical Impression, Recommended Steps, When to Seek In-Person Care, and Follow-up.',
+        'Always honor disclosed patient allergies, chronic conditions, and active medications.',
+        'Return strict JSON with keys:',
+        '- draftResponse (string, well-structured, compassionate, ~160-240 words using headings Clinical Impression:, Recommended Steps:, When to Seek In-Person Care:, Follow-up:)',
+        '- redFlagsChecklist (array of 3 concise red flag strings specific to this case)',
+        '- differentialConsiderations (array of 2-3 concise possibilities)',
+      ].join(' ');
+
+      const userPrompt = [
+        `Specialty: ${effectiveCategory}`,
+        `Case Title: ${effectiveTitle}`,
+        `Patient Description: ${effectiveDesc}`,
+        obsList.length ? `Visual AI / Photo Notes: ${obsList.join(' | ')}` : '',
+        allergies.length ? `Patient Known Allergies (CRITICAL): ${allergies.join(', ')}` : 'Allergies: None reported',
+        conditions.length ? `Chronic Conditions: ${conditions.join(', ')}` : '',
+        meds.length ? `Current Medications: ${meds.join(', ')}` : '',
+        clinicalFocus ? `Doctor Emphasis Request: ${clinicalFocus}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const llmRes = await generateStructuredJson({
+        systemPrompt,
+        userPrompt,
+        temperature: 0.25,
+        maxTokens: 750,
+        timeoutMs: 18000,
+      });
+
+      if (llmRes?.data && typeof llmRes.data.draftResponse === 'string' && llmRes.data.draftResponse.trim().length > 40) {
+        draftPayload = {
+          draftResponse: llmRes.data.draftResponse.trim(),
+          redFlagsChecklist: Array.isArray(llmRes.data.redFlagsChecklist)
+            ? llmRes.data.redFlagsChecklist.slice(0, 4).map(String)
+            : [],
+          differentialConsiderations: Array.isArray(llmRes.data.differentialConsiderations)
+            ? llmRes.data.differentialConsiderations.slice(0, 4).map(String)
+            : [],
+        };
+        provider = llmRes.provider;
+        model = llmRes.model;
+        fallbackUsed = false;
+      }
+    } catch (err) {
+      console.warn('[Doctor Scribe LLM Fallback]:', err.message);
+    }
+
+    if (!draftPayload) {
+      const safetyCautions = [];
+      if (allergies.length) {
+        safetyCautions.push(`Check cross-reactivity against reported allergies (${allergies.join(', ')}) before initiating any pharmacotherapy.`);
+      }
+      if (conditions.length) {
+        safetyCautions.push(`Factor in history of ${conditions.join(', ')} when selecting symptomatic relief.`);
+      }
+      if (meds.length) {
+        safetyCautions.push(`Screen for drug interactions with current medications (${meds.join(', ')}).`);
+      }
+
+      const redFlagBlock = triage.isEmergency
+        ? 'Seek immediate emergency medical evaluation (call 108 / 112 or visit the nearest ER right away) — do not wait for outpatient follow-up.'
+        : 'Seek immediate in-person evaluation (call 108 / 112 or visit an urgent clinic) if you develop severe worsening pain, persistent high fever (>101°F), shortness of breath, spreading redness/pus, dizziness, or allergic swelling.';
+
+      const obsSummary = obsList.length
+        ? `\nVisual Findings Context: ${obsList[0]}`
+        : '';
+
+      const fallbackDraft = [
+        `Clinical Impression: Based on your described presentation (${effectiveTitle}) within ${effectiveCategory}, a focused differential evaluation is warranted rather than confirming a single cause remotely.${obsSummary}`,
+        '',
+        'Recommended Steps:',
+        '1. Follow gentle supportive symptom care (hydration, rest, and avoiding known irritants/unprescribed combination creams).',
+        safetyCautions.length
+          ? `2. Safety Check: ${safetyCautions.join(' ')}`
+          : '2. Track symptom onset, severity trend, and triggers over the next 24–48 hours.',
+        '',
+        `When to Seek In-Person Care:\n${redFlagBlock}`,
+        '',
+        'Follow-up:\nIf symptoms do not meaningfully improve within 48–72 hours, arrange an in-person physical examination or ByteMed live video consultation for targeted diagnostic testing.',
+      ].join('\n');
+
+      draftPayload = {
+        draftResponse: fallbackDraft,
+        redFlagsChecklist: triage.isEmergency
+          ? ['Immediate ER evaluation (108 / 112)', 'Monitor vital signs & consciousness', 'Avoid driving yourself to emergency care']
+          : ['Worsening pain or spreading lesions', 'High fever (>101°F) or systemic chills', 'Breathing difficulty or facial swelling'],
+        differentialConsiderations: [
+          `Primary ${effectiveCategory} evaluation`,
+          'Secondary inflammatory vs infectious overlap',
+        ],
+      };
+    }
+
+    return res.json({
+      ...draftPayload,
+      allergyAlert,
+      safetyApplied: {
+        allergies,
+        chronicConditions: conditions,
+        currentMedications: meds,
+      },
+      provider,
+      model,
+      fallbackUsed,
+    });
+  } catch (error) {
+    console.error('[Doctor AI Scribe Error]:', error);
+    return res.status(500).json({ error: 'Unable to draft clinical response right now.' });
   }
 });
 

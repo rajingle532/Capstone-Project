@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Award, RefreshCw, Sparkles, TrendingUp } from 'lucide-react';
 import api from '../../api';
-import { useToast } from '../../context/ToastContext';
+import { useToast } from '../../context/useToast';
 import { Modal, RankBadge, Button } from '../ui';
 
 const FALLBACK_TIERS = [

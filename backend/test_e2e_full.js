@@ -46,10 +46,25 @@ async function runEndToEndTests() {
   }
 
   try {
-    // 1. Health Check
-    console.log('1. Testing Core Health Check...');
-    const health = await request('GET', '/api/health');
-    assert(health.status === 200 && health.data?.status === 'ONLINE', 'Core API Health endpoint returns ONLINE');
+    // 1. Health Check + Security Headers
+    console.log('1. Testing Core Health Check & Security Headers...');
+    const healthRaw = await new Promise((resolve, reject) => {
+      const url = new URL('/api/health', BASE_URL);
+      const req = http.request(url, { method: 'GET' }, (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, data: JSON.parse(body || '{}') }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert(healthRaw.status === 200 && healthRaw.data?.status === 'ONLINE', 'Core API Health endpoint returns ONLINE');
+    assert(
+      healthRaw.headers['x-content-type-options'] === 'nosniff' &&
+      healthRaw.headers['x-frame-options'] === 'DENY' &&
+      !healthRaw.headers['x-powered-by'],
+      'Security HTTP headers active and X-Powered-By disabled'
+    );
 
     // 2. Authentication
     console.log('\n2. Testing Multi-Role Authentication...');
@@ -415,6 +430,53 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       `Vision Triage returned structured observation via provider=${visionRes.data?.provider} (analyzed=${visionRes.data?.analyzed})`
     );
 
+    const mlHealthRes = await request('GET', '/api/ai/ml-health');
+    assert(
+      mlHealthRes.status === 200 && typeof mlHealthRes.data?.online === 'boolean',
+      `Backend ML health proxy reports online=${mlHealthRes.data?.online} (${mlHealthRes.data?.modelCheckpoint || 'offline'})`
+    );
+
+    const unauthDermProxy = await request('POST', '/api/ai/derm-assess', { imageBase64: samplePng });
+    assert(unauthDermProxy.status === 401, 'Unauthenticated /api/ai/derm-assess proxy rejected with 401');
+
+    if (mlHealthRes.data?.online) {
+      const fs = require('fs');
+      const path = require('path');
+      const extSampleDir = path.resolve(__dirname, '../ml_service/external_datasets/isic_melanoma');
+      const sampleFiles = fs.existsSync(extSampleDir) ? fs.readdirSync(extSampleDir).filter((f) => /\.(jpg|jpeg|png)$/i.test(f)) : [];
+      if (sampleFiles.length > 0) {
+        const skinB64 = fs.readFileSync(path.join(extSampleDir, sampleFiles[0])).toString('base64');
+        const realDermProxy = await request('POST', '/api/ai/derm-assess', {
+          imageBase64: `data:image/jpeg;base64,${skinB64}`,
+          mimeType: 'image/jpeg',
+          filename: sampleFiles[0],
+          patientInfo: { location: 'Back', duration: '2 months' }
+        }, aliceToken);
+        assert(
+          realDermProxy.status === 200 &&
+          realDermProxy.data?.analysisSource === 'REAL_ML' &&
+          Array.isArray(realDermProxy.data?.possibleConditions) &&
+          realDermProxy.data.possibleConditions.length > 0 &&
+          typeof realDermProxy.data?.saliencyMapUrl === 'string' &&
+          realDermProxy.data.saliencyMapUrl.startsWith('data:image/png;base64,'),
+          `Real photo via /api/ai/derm-assess returned REAL_ML prediction (${realDermProxy.data?.modelName}) + CBM-CAM saliency heatmap`
+        );
+
+        const realVisionTriage = await request('POST', '/api/ai/vision-triage', {
+          imageBase64: `data:image/jpeg;base64,${skinB64}`,
+          mimeType: 'image/jpeg',
+          filename: sampleFiles[0],
+          contextText: 'Dark changing mole on back for 2 months'
+        }, aliceToken);
+        assert(
+          realVisionTriage.status === 200 &&
+          realVisionTriage.data?.provider === 'bharatderm-swin-cbm' &&
+          realVisionTriage.data?.analyzed === true,
+          `Real photo via /api/ai/vision-triage used local fine-tuned model (${realVisionTriage.data?.model})`
+        );
+      }
+    }
+
     const unauthSkin = await request('GET', '/api/skin-assessments/me');
     assert(unauthSkin.status === 401, 'Unauthenticated skin assessment history rejected with 401');
 
@@ -425,6 +487,7 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     const saveSkinRes = await request('POST', '/api/skin-assessments', {
       id: mlAssessmentId,
       imageName: 'forearm_lesion.jpg',
+      saliencyMapUrl: 'data:image/png;base64,iVBORw0KGgo=',
       status: 'Completed',
       isDemoData: false,
       analysisSource: 'ML_API',
@@ -446,20 +509,44 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       Boolean(persistedMl) &&
       persistedMl.isDemoData === false &&
       persistedMl.modelName === 'Swin-CBM-ByteMed' &&
+      persistedMl.saliencyMapUrl === 'data:image/png;base64,iVBORw0KGgo=' &&
       persistedMl.topConcepts?.length === 1,
-      'Patient skin assessment history returns real ML metadata and concepts cleanly'
+      'Patient skin assessment history returns real ML metadata, saliency map, and concepts cleanly'
     );
 
-    // 12. Real-Time WebRTC Room Chat & Rx Quick-Send via Socket.IO
-    console.log('\n12. Testing Live Room Socket.IO Chat, Rx Notes & History Persistence...');
+    // 12. Real-Time WebRTC Room Chat, JWT Handshake Guard & Rx History Persistence
+    console.log('\n12. Testing Live Room Socket.IO Auth, Chat, Rx Notes & History Persistence...');
     const { io: socketIoClient } = require('../frontend/node_modules/socket.io-client');
+
+    const unauthSockBlocked = await new Promise((resolve) => {
+      const badSock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+      const t = setTimeout(() => {
+        badSock.disconnect();
+        resolve(false);
+      }, 3000);
+      badSock.once('connect', () => {
+        clearTimeout(t);
+        badSock.disconnect();
+        resolve(false);
+      });
+      badSock.once('connect_error', (err) => {
+        clearTimeout(t);
+        badSock.disconnect();
+        resolve(Boolean(err?.message));
+      });
+    });
+    assert(unauthSockBlocked === true, 'Socket.IO JWT handshake guard rejects unauthenticated socket');
 
     const chatBook = await request('POST', `/api/doctors/${smithId}/book`, { patientId: aliceId }, aliceToken);
     assert(chatBook.status === 200 && chatBook.data?.roomUrl, 'Booked fresh live consultation room for real-time chat verification');
 
-    const connectRoomSocket = (joinPayload) =>
+    const connectRoomSocket = (joinPayload, token) =>
       new Promise((resolve, reject) => {
-        const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+        const sock = socketIoClient(BASE_URL, {
+          transports: ['websocket'],
+          forceNew: true,
+          auth: { token }
+        });
         const timer = setTimeout(() => {
           sock.disconnect();
           reject(new Error('Socket connection timeout'));
@@ -471,22 +558,13 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
         });
         sock.on('connect_error', (err) => {
           clearTimeout(timer);
+          sock.disconnect();
           reject(err);
         });
       });
 
-    const docSock = await connectRoomSocket({
-      roomId: smithId,
-      userId: smithId,
-      userName: 'Eleanor Smith',
-      role: 'DOCTOR'
-    });
-    const patSock = await connectRoomSocket({
-      roomId: smithId,
-      userId: aliceId,
-      userName: 'Alice Johnson',
-      role: 'PATIENT'
-    });
+    const docSock = await connectRoomSocket({ roomId: smithId }, smithToken);
+    const patSock = await connectRoomSocket({ roomId: smithId }, aliceToken);
 
     // Allow join-room callbacks to register on server
     await new Promise((r) => setTimeout(r, 150));
@@ -575,7 +653,11 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
 
     // 12c. Late/Rejoining peer receives active room-chat-history
     const rejoinHistory = await new Promise((resolve) => {
-      const sock = socketIoClient(BASE_URL, { transports: ['websocket'], forceNew: true });
+      const sock = socketIoClient(BASE_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        auth: { token: aliceToken }
+      });
       const t = setTimeout(() => {
         sock.disconnect();
         resolve(null);
@@ -586,7 +668,7 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
         resolve(payload);
       });
       sock.on('connect', () => {
-        sock.emit('join-room', { roomId: smithId, userId: aliceId, userName: 'Alice Johnson', role: 'PATIENT' });
+        sock.emit('join-room', { roomId: smithId });
       });
     });
     assert(
@@ -614,6 +696,88 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     assert(
       patRecords.status === 200 && hasPersistedRxChat,
       'Completed LiveSession record in MongoDB persisted in-call Rx chat messages'
+    );
+
+    // 13. Patient Health Safety Profile & Doctor AI Clinical Scribe Copilot
+    console.log('\n13. Testing Health Safety Profile, Anonymous Allergy Context & Doctor AI Scribe...');
+    const hpUpdate = await request('PUT', '/api/auth/health-profile', {
+      bloodGroup: 'A+',
+      allergies: ['Aspirin', 'Penicillin'],
+      chronicConditions: ['Eczema'],
+      currentMedications: ['Cetirizine 10mg'],
+      emergencyContact: 'Mom +91-98765-43210'
+    }, aliceToken);
+    assert(
+      hpUpdate.status === 200 &&
+      hpUpdate.data?.user?.healthProfile?.bloodGroup === 'A+' &&
+      hpUpdate.data.user.healthProfile.allergies?.includes('Aspirin'),
+      'Patient health & allergy safety profile updated cleanly'
+    );
+
+    const hpQuery = await request('POST', '/api/queries', {
+      description: 'Persistent itchy red dry patches behind both knees for 5 days with skin dryness.',
+      isAnonymous: true
+    }, aliceToken);
+    assert(
+      hpQuery.status === 201 &&
+      hpQuery.data?.patientSafetyContext?.allergies?.includes('Penicillin'),
+      'Patient allergy safety context attached cleanly onto new query'
+    );
+
+    const docViewQueries = await request('GET', '/api/queries', null, smithToken);
+    const viewedSafetyQuery = Array.isArray(docViewQueries.data) && docViewQueries.data.find((q) => q._id === hpQuery.data?._id);
+    assert(
+      Boolean(viewedSafetyQuery) &&
+      viewedSafetyQuery.patientId?.name === 'Anonymous Patient' &&
+      viewedSafetyQuery.patientSafetyContext?.allergies?.includes('Aspirin'),
+      'Doctor sees anonymous patient safety alerts without exposing patient identity'
+    );
+
+    const patDraftBlocked = await request('POST', '/api/ai/doctor-draft', {
+      queryId: hpQuery.data?._id,
+      description: 'Persistent itchy red dry patches behind both knees.'
+    }, aliceToken);
+    assert(patDraftBlocked.status === 403, 'RBAC Guard: Patient rejected from Doctor AI Scribe endpoint (403)');
+
+    const docDraftRes = await request('POST', '/api/ai/doctor-draft', {
+      queryId: hpQuery.data?._id
+    }, smithToken);
+    assert(
+      docDraftRes.status === 200 &&
+      typeof docDraftRes.data?.draftResponse === 'string' &&
+      docDraftRes.data.draftResponse.length > 60 &&
+      String(docDraftRes.data?.allergyAlert || '').includes('Aspirin'),
+      `Doctor AI Scribe drafted allergy-aware clinical response via provider=${docDraftRes.data?.provider}`
+    );
+
+    // 14. Admin Skin-Tone Fairness Benchmark Endpoint
+    console.log('\n14. Testing Skin-Tone Fairness Audit Endpoint...');
+    const patFairBlocked = await request('GET', '/api/ai/fairness-benchmark', null, aliceToken);
+    assert(patFairBlocked.status === 403, 'RBAC Guard: Patient rejected from Admin Fairness Benchmark endpoint (403)');
+
+    const adminFairRes = await request('GET', '/api/ai/fairness-benchmark', null, adminToken);
+    assert(
+      adminFairRes.status === 200 &&
+      adminFairRes.data?.available === true &&
+      Number(adminFairRes.data?.report?.samplesEvaluated) > 100 &&
+      adminFairRes.data?.report?.fitzpatrickFairness?.['FST 5']?.accuracy > 0 &&
+      adminFairRes.data?.report?.monkSkinToneFairness?.['MST 8']?.accuracy > 0 &&
+      typeof adminFairRes.data?.report?.perClassRecall === 'object',
+      `Admin Fairness Audit returns 1,051-sample Fitzpatrick & Monk Skin Tone parity report (checkpoint=${adminFairRes.data?.report?.checkpoint})`
+    );
+
+    // 15. Configurable WebRTC ICE / TURN Relay Config Endpoint
+    console.log('\n15. Testing WebRTC ICE/TURN Relay Config Endpoint...');
+    const unauthIce = await request('GET', '/api/doctors/ice-config');
+    assert(unauthIce.status === 401, 'Security Guard: Unauthenticated request rejected from WebRTC ICE config (401)');
+
+    const authIce = await request('GET', '/api/doctors/ice-config', null, aliceToken);
+    assert(
+      authIce.status === 200 &&
+      Array.isArray(authIce.data?.iceServers) &&
+      authIce.data.iceServers.length >= 1 &&
+      typeof authIce.data?.turnConfigured === 'boolean',
+      `Authenticated participant retrieved WebRTC ICE config (${authIce.data?.iceServers?.length} servers, turnConfigured=${authIce.data?.turnConfigured})`
     );
 
     console.log('\n=====================================================');
