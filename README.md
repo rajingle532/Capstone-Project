@@ -51,6 +51,14 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 
 ### Quick Launch (All 3 Services on Windows)
 ```powershell
+# First-time setup on a new PC (installs deps, creates backend/.env, checks ML weights, seeds DB):
+.\setup_bytemed.ps1
+
+# Optionally pull weights directly from a teammate's laptop over LAN Wi-Fi or USB path:
+# .\setup_bytemed.ps1 -WeightsUrl "http://<TEAMMATE-IP>:9000/CBM_ByteMed_finetuned.pth"
+# .\setup_bytemed.ps1 -WeightsFile "E:\CBM_ByteMed_finetuned.pth"
+
+# Launch ML API (:8000), Backend (:5000), and Frontend (:5173):
 .\start_bytemed.ps1
 ```
 

@@ -619,10 +619,14 @@ async def assess_skin_image(
     device = state["device"]
     quality = check_image_quality(pil_img)
 
-    # 2-View Test-Time Augmentation (Original + Horizontal Mirror) reduces variance on unseen uploads
+    # 2-View TTA on CUDA GPU; fast 1-view inference on CPU (~1.3s vs ~2.7s) unless BYTEMED_CPU_TTA=true
     x_orig = state["transform"](pil_img)
-    x_flip = state["transform"](ImageOps.mirror(pil_img))
-    x_batch = torch.stack([x_orig, x_flip], dim=0).to(device)
+    use_tta = device.type == "cuda" or os.environ.get("BYTEMED_CPU_TTA", "false").lower() == "true"
+    if use_tta:
+        x_flip = state["transform"](ImageOps.mirror(pil_img))
+        x_batch = torch.stack([x_orig, x_flip], dim=0).to(device)
+    else:
+        x_batch = x_orig.unsqueeze(0).to(device)
 
     with torch.no_grad():
         backbone = state["concept_model"].backbone
