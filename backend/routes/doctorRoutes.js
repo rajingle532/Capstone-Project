@@ -120,6 +120,63 @@ router.get('/available', async (req, res) => {
 });
 
 /**
+ * Submit or update physician specialty & medical license credentials during onboarding/review
+ */
+router.put('/me/onboarding', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'DOCTOR') {
+      return res.status(403).json({ message: 'Physician account required for credential onboarding.' });
+    }
+    const cleanSpecialty = typeof req.body?.specialty === 'string' && req.body.specialty.trim()
+      ? req.body.specialty.trim().slice(0, 60)
+      : '';
+    const cleanLicense = typeof req.body?.licenseNumber === 'string'
+      ? req.body.licenseNumber.trim().slice(0, 80)
+      : '';
+    const cleanCredentials = typeof req.body?.credentials === 'string'
+      ? req.body.credentials.trim().slice(0, 160)
+      : '';
+    const cleanBio = typeof req.body?.bio === 'string'
+      ? req.body.bio.trim().slice(0, 1000)
+      : undefined;
+
+    if (!cleanLicense && !cleanCredentials) {
+      return res.status(400).json({ message: 'Please provide your Medical License Number for verification review.' });
+    }
+
+    const doctor = await User.findById(req.user._id);
+    if (!doctor) return res.status(404).json({ message: 'Doctor not found' });
+
+    const finalSpecialty = cleanSpecialty || doctor.specialty || 'General';
+    doctor.specialty = finalSpecialty;
+    doctor.credentials = cleanCredentials || `${finalSpecialty} - Lic #${cleanLicense}`;
+    if (cleanBio !== undefined) doctor.bio = cleanBio;
+    await doctor.save();
+
+    await logAudit({
+      actorId: doctor._id,
+      actorRole: doctor.role,
+      action: 'DOCTOR_CREDENTIALS_UPDATED',
+      targetType: 'DOCTOR',
+      targetId: doctor._id,
+      details: { specialty: doctor.specialty, hasLicense: true },
+    });
+
+    return res.json({
+      message: 'Medical credentials updated and queued for Admin verification.',
+      doctor: {
+        id: doctor._id,
+        specialty: doctor.specialty,
+        credentials: doctor.credentials,
+        status: doctor.status,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * Get WebRTC STUN/TURN ICE configuration for live video consultations
  * Supports either dynamic short-lived Metered API credentials (METERED_TURN_API_URL) or static TURN env vars.
  */
@@ -133,10 +190,7 @@ router.get('/ice-config', authenticateToken, async (req, res) => {
  */
 router.put('/:id/approve', authenticateToken, async (req, res) => {
   try {
-    const isProd = process.env.NODE_ENV === 'production';
-    const allowDemoFastTrack = isProd
-      ? process.env.ALLOW_DEMO_FASTTRACK === 'true'
-      : process.env.ALLOW_DEMO_FASTTRACK !== 'false';
+    const allowDemoFastTrack = process.env.ALLOW_DEMO_FASTTRACK === 'true';
     if (req.user.role !== 'ADMIN' && !(allowDemoFastTrack && isSelfOrAdmin(req, req.params.id))) {
       return res.status(403).json({ message: 'Admin privileges required to approve medical licenses.' });
     }

@@ -128,8 +128,12 @@ export const AuthProvider = ({ children }) => {
     return data.user;
   }, [updateSessionToken]);
 
-  const loginWithGoogle = useCallback(async (credential, role, extra = {}) => {
-    const { data } = await api.post('/auth/google', { credential, role, ...extra });
+  const loginWithGoogle = useCallback(async (credentialOrPayload, role, extra = {}) => {
+    const body =
+      credentialOrPayload && typeof credentialOrPayload === 'object'
+        ? { ...credentialOrPayload, role, ...extra }
+        : { credential: credentialOrPayload, role, ...extra };
+    const { data } = await api.post('/auth/google', body);
     updateSessionToken(data.token, data.user);
     return data;
   }, [updateSessionToken]);

@@ -12,7 +12,7 @@ const { getLlmStatus } = require('./services/llmClient');
 const { persistMediaUrl, resolveSafeMediaPath } = require('./services/mediaStorage');
 const doctorRoutes = require('./routes/doctorRoutes');
 const authRoutes = require('./routes/authRoutes');
-const { getEmailStatus, resolveFrontendBaseUrl } = require('./services/emailService');
+const { getEmailStatus, resolveFrontendBaseUrl, sendMail } = require('./services/emailService');
 
 test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
   const prevEnv = process.env.NODE_ENV;
@@ -304,4 +304,90 @@ test('authRoutes handleGooglePayload rejects unverified Google email assertions'
       }),
     /could not be verified/i
   );
+});
+
+test('emailService suppresses SMTP delivery for RFC .invalid test domains and authRoutes.serializeUser exposes hasPassword', async () => {
+  const prevUser = process.env.SMTP_USER;
+  const prevPass = process.env.SMTP_PASS;
+  try {
+    process.env.SMTP_USER = 'test@smtp-brevo.com';
+    process.env.SMTP_PASS = 'dummy-key-value';
+    const suppressed = await sendMail({
+      to: 'unit_check@test.invalid',
+      subject: 'Ignored',
+      text: 'Test',
+    });
+    assert.equal(suppressed.sent, false);
+    assert.equal(suppressed.provider, 'test-suppressed');
+  } finally {
+    if (prevUser === undefined) delete process.env.SMTP_USER;
+    else process.env.SMTP_USER = prevUser;
+    if (prevPass === undefined) delete process.env.SMTP_PASS;
+    else process.env.SMTP_PASS = prevPass;
+  }
+
+  const googleOnly = authRoutes.serializeUser({
+    _id: 'u1',
+    name: 'Google User',
+    email: 'g@example.com',
+    role: 'PATIENT',
+    status: 'VERIFIED',
+    authProvider: 'GOOGLE',
+    password: null,
+  });
+  assert.equal(googleOnly.hasPassword, false);
+
+  const hybridUser = authRoutes.serializeUser({
+    _id: 'u2',
+    name: 'Hybrid User',
+    email: 'h@example.com',
+    role: 'PATIENT',
+    status: 'VERIFIED',
+    authProvider: 'HYBRID',
+    password: 'hashed_password_here',
+  });
+  assert.equal(hybridUser.hasPassword, true);
+});
+
+test('authRoutes verifyGoogleAccessToken enforces GOOGLE_CLIENT_ID audience match and sub integrity', async () => {
+  const prevClientId = process.env.GOOGLE_CLIENT_ID;
+  try {
+    process.env.GOOGLE_CLIENT_ID = 'expected-bytemed-client-id.apps.googleusercontent.com';
+
+    await assert.rejects(
+      () =>
+        authRoutes.verifyGoogleAccessToken('tok-wrong-aud', async () => ({
+          ok: true,
+          json: async () => ({ aud: 'other-attacker-app.apps.googleusercontent.com', sub: '123', email_verified: 'true' }),
+        })),
+      /audience mismatch/i
+    );
+
+    const verified = await authRoutes.verifyGoogleAccessToken('tok-valid', async (url) => {
+      if (String(url).includes('tokeninfo')) {
+        return {
+          ok: true,
+          json: async () => ({
+            aud: 'expected-bytemed-client-id.apps.googleusercontent.com',
+            sub: 'google-sub-999',
+            email_verified: 'true',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          sub: 'google-sub-999',
+          email: 'doctor@gmail.com',
+          email_verified: true,
+          name: 'Dr. Real',
+        }),
+      };
+    });
+    assert.equal(verified.email, 'doctor@gmail.com');
+    assert.equal(verified.email_verified, true);
+  } finally {
+    if (prevClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = prevClientId;
+  }
 });

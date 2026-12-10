@@ -16,6 +16,7 @@ const router = express.Router();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_REGISTER_ROLES = new Set(['PATIENT', 'DOCTOR']);
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
 let cachedGoogleClientId = '';
 let cachedGoogleClient = null;
 
@@ -47,6 +48,60 @@ async function verifyGoogleIdToken(idToken) {
   }
 }
 
+async function verifyGoogleAccessToken(accessToken, fetchImpl = fetch) {
+  const clientId = getGoogleClientId();
+  if (!clientId) {
+    const err = new Error('Google Sign-In is not configured on the server yet.');
+    err.status = 503;
+    throw err;
+  }
+
+  try {
+    const infoResp = await fetchImpl(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (!infoResp.ok) {
+      const err = new Error('Invalid or expired Google Sign-In session.');
+      err.status = 401;
+      throw err;
+    }
+    const tokenInfo = await infoResp.json();
+    const tokenAud = String(tokenInfo?.aud || tokenInfo?.azp || '').trim();
+    if (!tokenAud || tokenAud !== clientId) {
+      const err = new Error('Google token audience mismatch. Please retry Sign-In.');
+      err.status = 401;
+      throw err;
+    }
+
+    const userInfoResp = await fetchImpl('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!userInfoResp.ok) {
+      const err = new Error('Could not verify your Google profile details.');
+      err.status = 401;
+      throw err;
+    }
+    const profile = await userInfoResp.json();
+    const subMatch = !tokenInfo?.sub || !profile?.sub || String(tokenInfo.sub) === String(profile.sub);
+    if (!subMatch) {
+      const err = new Error('Google profile verification mismatch.');
+      err.status = 401;
+      throw err;
+    }
+    return {
+      ...profile,
+      email_verified: profile?.email_verified === true || tokenInfo?.email_verified === 'true' || tokenInfo?.email_verified === true,
+    };
+  } catch (err) {
+    if (err.status) throw err;
+    const wrapped = new Error('Invalid or expired Google Sign-In credential.');
+    wrapped.status = 401;
+    throw wrapped;
+  }
+}
+
 function validateRoleTab(user, role) {
   const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
   if (
@@ -69,7 +124,7 @@ function isEmailVerificationRequired() {
 }
 
 function isDevTokenLeakAllowed() {
-  return process.env.NODE_ENV !== 'production' && process.env.RETURN_DEV_RESET_TOKEN !== 'false';
+  return process.env.NODE_ENV !== 'production' && process.env.RETURN_DEV_RESET_TOKEN === 'true';
 }
 
 function generateSixDigitOtp() {
@@ -129,6 +184,7 @@ function serializeUser(user) {
     availability: user.availability,
     emailVerified: user.emailVerified !== false,
     authProvider: user.authProvider || 'LOCAL',
+    hasPassword: Boolean(user.password),
     avatarUrl: user.avatarUrl || '',
     healthProfile: {
       bloodGroup: hp.bloodGroup || '',
@@ -166,7 +222,14 @@ router.post('/register', async (req, res) => {
     }
 
     const existingUser = await User.findOne({ email: cleanEmail });
-    if (existingUser) return res.status(400).json({ message: 'User already exists' });
+    if (existingUser) {
+      if (existingUser.authProvider === 'GOOGLE' && !existingUser.password) {
+        return res.status(409).json({
+          message: 'This email is already registered with Google Sign-In. Click "Continue with Google" or use "Forgot password?" on sign-in to add a password.',
+        });
+      }
+      return res.status(400).json({ message: 'An account with this email already exists. Try signing in instead.' });
+    }
     
     const rawOtp = generateSixDigitOtp();
     const hashedPassword = await bcrypt.hash(rawPassword, 10);
@@ -183,6 +246,7 @@ router.post('/register', async (req, res) => {
       emailVerified: false,
       emailOtpHash: hashResetToken(rawOtp),
       emailOtpExpiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
+      emailOtpAttempts: 0,
       totalReputationScore: requestedRole === 'DOCTOR' ? 100 : 0,
       plusRank: 'Plus 1 (+)',
       rankNumber: 1
@@ -251,7 +315,8 @@ router.post('/login', async (req, res) => {
 
     if (!user.password) {
       return res.status(401).json({
-        message: 'This account uses Google Sign-In. Click "Continue with Google" or use "Forgot password?" to set a password.',
+        code: 'GOOGLE_ONLY_ACCOUNT',
+        message: 'This account uses Google Sign-In. Click "Continue with Google" below or set a password via Forgot password.',
       });
     }
 
@@ -305,46 +370,46 @@ router.get('/me', authenticateToken, (req, res) => {
 router.post('/change-password', authenticateToken, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
-    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
-      return res.status(400).json({ message: 'Provide both current and new password.' });
-    }
-    if (newPassword.length < 6 || newPassword.length > 128) {
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
       return res.status(400).json({ message: 'New password must be between 6 and 128 characters long.' });
-    }
-    if (currentPassword === newPassword) {
-      return res.status(400).json({ message: 'New password must differ from your current password.' });
     }
 
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
-    if (!user.password) {
-      return res.status(400).json({
-        message: 'This Google-linked account does not have a local password yet. Use "Forgot password?" on sign-in to set one.',
-      });
-    }
-
-    const matches = await bcrypt.compare(currentPassword, user.password);
-    if (!matches) {
-      return res.status(401).json({ message: 'Current password is incorrect.' });
+    const settingInitialPassword = !user.password;
+    if (!settingInitialPassword) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        return res.status(400).json({ message: 'Provide both current and new password.' });
+      }
+      if (currentPassword === newPassword) {
+        return res.status(400).json({ message: 'New password must differ from your current password.' });
+      }
+      const matches = await bcrypt.compare(currentPassword, user.password);
+      if (!matches) {
+        return res.status(401).json({ message: 'Current password is incorrect.' });
+      }
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
+    user.authProvider = user.googleId ? 'HYBRID' : (user.authProvider || 'LOCAL');
     user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
     await user.save();
 
     await logAudit({
       actorId: user._id,
       actorRole: user.role,
-      action: 'PASSWORD_CHANGED',
+      action: settingInitialPassword ? 'PASSWORD_CREATED' : 'PASSWORD_CHANGED',
       targetType: 'USER',
       targetId: user._id,
-      details: { tokenVersion: user.tokenVersion },
+      details: { tokenVersion: user.tokenVersion, authProvider: user.authProvider },
     });
 
     const token = issueAuthToken(user);
     return res.json({
-      message: 'Password updated and previous sessions revoked.',
+      message: settingInitialPassword
+        ? 'Password added cleanly! You can now sign in with Google or Email + Password.'
+        : 'Password updated and previous sessions revoked.',
       token,
       user: serializeUser(user),
     });
@@ -392,14 +457,18 @@ router.post('/forgot-password', async (req, res) => {
     }
 
     const rawResetToken = crypto.randomBytes(24).toString('hex');
+    const rawResetOtp = generateSixDigitOtp();
     user.resetPasswordTokenHash = hashResetToken(rawResetToken);
+    user.resetPasswordCodeHash = hashResetToken(rawResetOtp);
     user.resetPasswordExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    user.resetPasswordAttempts = 0;
     await user.save();
 
     const emailDelivery = await sendPasswordResetEmail({
       to: user.email,
       name: user.name,
       resetToken: rawResetToken,
+      resetOtp: rawResetOtp,
     });
 
     await logAudit({
@@ -413,10 +482,12 @@ router.post('/forgot-password', async (req, res) => {
 
     return res.json({
       message: emailDelivery.sent
-        ? 'Password reset email sent! Check your inbox (and Spam folder) for the link or token.'
+        ? 'Password reset code & link sent to your email! Check your inbox (and Spam folder).'
         : genericMsg,
       emailSent: emailDelivery.sent,
-      ...(isDevTokenLeakAllowed() && !emailDelivery.sent ? { devResetToken: rawResetToken } : {}),
+      ...(isDevTokenLeakAllowed() && !emailDelivery.sent
+        ? { devResetToken: rawResetToken, devResetOtp: rawResetOtp }
+        : {}),
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -448,14 +519,30 @@ router.post('/verify-email', async (req, res) => {
       return res.json({ message: 'Email address is already verified.', emailVerified: true });
     }
 
+    if (!user.emailOtpHash || !user.emailOtpExpiresAt || user.emailOtpExpiresAt <= new Date()) {
+      return res.status(400).json({ message: 'Invalid or expired verification code.' });
+    }
+
     const otpHash = hashResetToken(cleanOtp);
-    if (!user.emailOtpHash || user.emailOtpHash !== otpHash || !user.emailOtpExpiresAt || user.emailOtpExpiresAt <= new Date()) {
+    if (user.emailOtpHash !== otpHash) {
+      user.emailOtpAttempts = Number(user.emailOtpAttempts ?? 0) + 1;
+      if (user.emailOtpAttempts >= MAX_OTP_ATTEMPTS) {
+        user.emailOtpHash = null;
+        user.emailOtpExpiresAt = null;
+        await user.save();
+        return res.status(429).json({
+          message: 'Too many invalid verification attempts. Please request a fresh 6-digit code.',
+        });
+      }
+      await user.save();
       return res.status(400).json({ message: 'Invalid or expired verification code.' });
     }
 
     user.emailVerified = true;
     user.emailOtpHash = null;
     user.emailOtpExpiresAt = null;
+    user.emailOtpAttempts = 0;
+    user.lastLoginAt = new Date();
     await user.save();
 
     await logAudit({
@@ -468,8 +555,10 @@ router.post('/verify-email', async (req, res) => {
     });
 
     return res.json({
-      message: 'Email verified successfully! You can now sign in.',
+      message: 'Email verified successfully! Signing you in...',
       emailVerified: true,
+      token: issueAuthToken(user),
+      user: serializeUser(user),
     });
   } catch (err) {
     return res.status(500).json({ error: err.message });
@@ -492,6 +581,7 @@ router.post('/resend-verification', async (req, res) => {
     const rawOtp = generateSixDigitOtp();
     user.emailOtpHash = hashResetToken(rawOtp);
     user.emailOtpExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    user.emailOtpAttempts = 0;
     await user.save();
 
     const emailDelivery = await sendVerificationOtpEmail({
@@ -514,28 +604,57 @@ router.post('/resend-verification', async (req, res) => {
 
 router.post('/reset-password', async (req, res) => {
   try {
-    const { token, newPassword } = req.body || {};
+    const { token, email, otp, newPassword } = req.body || {};
     const cleanToken = typeof token === 'string' ? token.trim() : '';
-    if (!cleanToken || typeof newPassword !== 'string') {
-      return res.status(400).json({ message: 'Reset token and new password are required.' });
-    }
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      return res.status(400).json({ message: 'Password must be between 6 and 128 characters long.' });
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ message: 'New password must be between 6 and 128 characters long.' });
     }
 
-    const tokenHash = hashResetToken(cleanToken);
-    const user = await User.findOne({
-      resetPasswordTokenHash: tokenHash,
-      resetPasswordExpiresAt: { $gt: new Date() },
-    });
+    let user = null;
+    if (cleanToken) {
+      const tokenHash = hashResetToken(cleanToken);
+      user = await User.findOne({
+        resetPasswordTokenHash: tokenHash,
+        resetPasswordExpiresAt: { $gt: new Date() },
+      });
+    } else if (EMAIL_REGEX.test(cleanEmail) && /^\d{6}$/.test(cleanOtp)) {
+      const candidate = await User.findOne({ email: cleanEmail });
+      if (candidate && candidate.resetPasswordCodeHash && candidate.resetPasswordExpiresAt > new Date()) {
+        const otpHash = hashResetToken(cleanOtp);
+        if (candidate.resetPasswordCodeHash === otpHash) {
+          user = candidate;
+        } else {
+          candidate.resetPasswordAttempts = Number(candidate.resetPasswordAttempts ?? 0) + 1;
+          if (candidate.resetPasswordAttempts >= MAX_OTP_ATTEMPTS) {
+            candidate.resetPasswordTokenHash = null;
+            candidate.resetPasswordCodeHash = null;
+            candidate.resetPasswordExpiresAt = null;
+            await candidate.save();
+            return res.status(429).json({
+              message: 'Too many invalid reset attempts. Please request a fresh password reset email.',
+            });
+          }
+          await candidate.save();
+        }
+      }
+    } else {
+      return res.status(400).json({ message: 'Provide a valid 6-digit reset code and registered email, or use the reset link.' });
+    }
 
     if (!user) {
-      return res.status(400).json({ message: 'Invalid or expired password reset token.' });
+      return res.status(400).json({ message: 'Invalid or expired password reset code.' });
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
+    user.authProvider = user.googleId ? 'HYBRID' : (user.authProvider || 'LOCAL');
+    user.emailVerified = true;
     user.resetPasswordTokenHash = null;
+    user.resetPasswordCodeHash = null;
     user.resetPasswordExpiresAt = null;
+    user.resetPasswordAttempts = 0;
     user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
     await user.save();
 
@@ -545,10 +664,10 @@ router.post('/reset-password', async (req, res) => {
       action: 'PASSWORD_RESET_COMPLETED',
       targetType: 'USER',
       targetId: user._id,
-      details: { tokenVersion: user.tokenVersion },
+      details: { tokenVersion: user.tokenVersion, authProvider: user.authProvider },
     });
 
-    return res.json({ message: 'Password has been reset successfully. You can now sign in.' });
+    return res.json({ message: 'Password updated successfully! You can now sign in with your new password.' });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -691,11 +810,15 @@ async function handleGooglePayload({ payload, role, specialty, credentials }) {
 
 router.post('/google', async (req, res) => {
   try {
-    const { credential, role, specialty, credentials } = req.body || {};
-    if (typeof credential !== 'string' || !credential.trim()) {
-      return res.status(400).json({ message: 'Google Sign-In credential token is required.' });
+    const { credential, accessToken, role, specialty, credentials } = req.body || {};
+    const hasCredential = typeof credential === 'string' && Boolean(credential.trim());
+    const hasAccessToken = typeof accessToken === 'string' && Boolean(accessToken.trim());
+    if (!hasCredential && !hasAccessToken) {
+      return res.status(400).json({ message: 'Google Sign-In credential or access token is required.' });
     }
-    const payload = await verifyGoogleIdToken(credential.trim());
+    const payload = hasCredential
+      ? await verifyGoogleIdToken(credential.trim())
+      : await verifyGoogleAccessToken(accessToken.trim());
     const authResult = await handleGooglePayload({ payload, role, specialty, credentials });
     return res.json(authResult);
   } catch (err) {
@@ -705,5 +828,7 @@ router.post('/google', async (req, res) => {
 });
 
 router.handleGooglePayload = handleGooglePayload;
+router.verifyGoogleAccessToken = verifyGoogleAccessToken;
+router.serializeUser = serializeUser;
 
 module.exports = router;

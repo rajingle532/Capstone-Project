@@ -63,9 +63,22 @@ const Register = () => {
   const [devOtpNotice, setDevOtpNotice] = useState('');
   const fileInputRef = useRef(null);
 
-  const { register, loginWithGoogle } = useContext(AuthContext);
+  const { register, loginWithGoogle, updateSessionToken } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
+
+  const passwordStrength = React.useMemo(() => {
+    if (!password) return { score: 0, label: '', barColor: 'bg-slate-200', textColor: '' };
+    let score = 0;
+    if (password.length >= 6) score += 1;
+    if (password.length >= 10) score += 1;
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
+    if (/\d/.test(password) || /[^A-Za-z0-9]/.test(password)) score += 1;
+    if (score <= 1) return { score: 1, label: 'Weak', barColor: 'bg-rose-500', textColor: 'text-rose-600' };
+    if (score === 2) return { score: 2, label: 'Fair', barColor: 'bg-amber-500', textColor: 'text-amber-600' };
+    if (score === 3) return { score: 3, label: 'Good', barColor: 'bg-[#6d28d9]', textColor: 'text-[#6d28d9]' };
+    return { score: 4, label: 'Strong', barColor: 'bg-emerald-500', textColor: 'text-emerald-600' };
+  }, [password]);
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -142,12 +155,11 @@ const Register = () => {
         return;
       }
 
-      toast.success('Registration successful! Please sign in with your credentials.');
+      toast.success('Account created! Please sign in with your credentials.');
       navigate('/login');
     } catch (err) {
       const msg = err.response?.data?.message || 'Registration failed. Please check your information.';
       setError(msg);
-      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -156,7 +168,7 @@ const Register = () => {
   return (
     <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 bg-[#F8F9FE] font-sans selection:bg-[#5B2BE0]/20 selection:text-[#1E1050]">
       {/* LEFT SHOWCASE PANEL */}
-      <section className="lg:col-span-5 relative bg-gradient-to-br from-[#160B3B] via-[#281563] to-[#42208E] text-white p-6 sm:p-10 flex flex-col justify-between gap-6 overflow-hidden">
+      <section className="lg:col-span-5 relative bg-gradient-to-br from-[#12082b] via-[#24105f] to-[#4c1d95] text-white p-6 sm:p-10 xl:p-12 flex flex-col justify-between gap-6 overflow-hidden">
         <div
           className="absolute inset-0 opacity-[0.07] pointer-events-none"
           style={{
@@ -211,9 +223,9 @@ const Register = () => {
                 <Award className="w-4.5 h-4.5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white">8-Bit Plus-Rank Contribution Model</h3>
+                <h3 className="text-sm font-bold text-white">8-Tier Plus-Rank System</h3>
                 <p className="text-xs text-purple-100/75 mt-0.5 leading-snug">
-                  Physicians earn Plus 1 to Plus 8 ranks based on verified advice quality and trust.
+                  Physicians earn Plus 1 to Plus 8 ranks based on verified clinical quality and peer trust.
                 </p>
               </div>
             </div>
@@ -240,24 +252,26 @@ const Register = () => {
       </section>
 
       {/* RIGHT REGISTRATION FORM */}
-      <section className="lg:col-span-7 flex flex-col justify-between p-6 sm:p-10 bg-[#F8F9FE] overflow-y-auto">
-        <div className="flex items-center justify-end w-full max-w-2xl mx-auto">
+      <section className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-8 lg:p-10 bg-gradient-to-br from-[#f6f3ff] via-[#fbfaff] to-white overflow-y-auto">
+        <div className="flex items-center justify-end w-full max-w-[33rem] mx-auto">
           <div className="text-xs sm:text-sm text-slate-600">
             Already have an account?{' '}
-            <Link to="/login" className="font-bold text-[#5B2BE0] hover:underline ml-1">
+            <Link to="/login" className="font-bold text-[#6d28d9] hover:underline ml-1">
               Sign in →
             </Link>
           </div>
         </div>
 
-        <div className="my-auto py-5 w-full max-w-2xl mx-auto">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-[0_20px_50px_rgba(30,16,80,0.08)] border border-purple-100/90 space-y-5">
+        <div className="my-auto py-5 w-full max-w-[33rem] mx-auto">
+          <div className="bg-white rounded-[1.5rem] p-6 sm:p-8 shadow-[0_24px_60px_rgba(24,12,66,0.08)] border border-purple-100/90 space-y-5">
             <div>
               <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-                Create your ByteMed account
+                {pendingVerifyEmail ? 'Verify your email' : 'Create your ByteMed account'}
               </h2>
               <p className="text-sm text-slate-500 mt-1">
-                Select your role to configure your clinical portal.
+                {pendingVerifyEmail
+                  ? 'One quick step before opening your personalized care portal.'
+                  : 'Get started with verified physicians and AI triage in under a minute.'}
               </p>
             </div>
 
@@ -281,49 +295,59 @@ const Register = () => {
                       email: pendingVerifyEmail,
                       otp: otpCode.trim(),
                     });
-                    toast.success(data?.message || 'Email verified! Please sign in.');
-                    navigate('/login');
+                    if (data?.token && data?.user) {
+                      updateSessionToken(data.token, data.user);
+                      toast.success(`Email verified! Welcome to ByteMed, ${data.user.name}!`);
+                      navigate(data.user.role === 'DOCTOR' ? '/doctor' : '/patient');
+                    } else {
+                      toast.success(data?.message || 'Email verified! Please sign in.');
+                      navigate('/login');
+                    }
                   } catch (err) {
                     const msg = err?.response?.data?.message || 'Invalid verification code.';
                     setError(msg);
-                    toast.error(msg);
                   } finally {
                     setVerifyingOtp(false);
                   }
                 }}
                 className="space-y-4"
               >
-                <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-slate-700 space-y-1">
-                  <div className="font-bold text-[#5B2BE0] text-sm">Verify your email address</div>
-                  <p>
-                    Enter the 6-digit verification OTP sent to{' '}
-                    <strong className="text-slate-900">{pendingVerifyEmail}</strong>.
+                <div className="p-4 rounded-2xl bg-[#F8F5FF] border border-purple-200/80 text-xs sm:text-sm text-slate-700 space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold text-[#5B2BE0]">
+                    <Mail className="w-4 h-4 shrink-0" />
+                    <span>6-digit verification code sent</span>
+                  </div>
+                  <p className="leading-relaxed">
+                    Check the inbox (or Spam folder) of{' '}
+                    <strong className="text-slate-900">{pendingVerifyEmail}</strong> and enter the code below.
                   </p>
                   {devOtpNotice && <p className="text-[#5B2BE0] font-medium pt-0.5">{devOtpNotice}</p>}
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    6-Digit Verification OTP
+                    6-Digit Verification Code
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     maxLength={6}
                     required
+                    autoFocus
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder="123456"
-                    className="w-full h-12 px-4 rounded-xl bg-slate-50 border border-slate-300 text-center text-lg font-mono font-bold tracking-[0.4em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                    className="w-full h-13 px-4 rounded-[0.75rem] bg-slate-50 border border-slate-300 text-center text-xl font-mono font-bold tracking-[0.45em] text-slate-900 focus:outline-none focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={verifyingOtp || otpCode.length !== 6}
-                  className="w-full h-11 rounded-xl bg-gradient-to-r from-[#5B2BE0] to-[#7C3AED] hover:from-[#5123CA] hover:to-[#6D28D9] text-white text-sm font-bold shadow-md shadow-purple-600/20 cursor-pointer disabled:opacity-60 transition"
+                  className="w-full h-12 rounded-[0.75rem] bg-gradient-to-r from-[#6d28d9] to-[#7c3aed] hover:from-[#5b21b6] hover:to-[#6d28d9] text-white text-sm sm:text-base font-bold shadow-[0_8px_22px_rgba(109,40,217,0.25)] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition"
                 >
-                  {verifyingOtp ? 'Verifying Code...' : 'Verify Email & Continue'}
+                  <span>{verifyingOtp ? 'Verifying & Signing In...' : 'Verify & Enter Portal'}</span>
+                  {!verifyingOtp && <ArrowRight className="w-4 h-4" />}
                 </button>
 
                 <div className="flex items-center justify-between text-xs pt-1">
@@ -344,49 +368,49 @@ const Register = () => {
                         setResendingOtp(false);
                       }
                     }}
-                    className="font-semibold text-[#5B2BE0] hover:underline cursor-pointer disabled:opacity-60"
+                    className="font-semibold text-[#6d28d9] hover:underline cursor-pointer disabled:opacity-60"
                   >
-                    {resendingOtp ? 'Sending OTP...' : 'Resend 6-digit OTP'}
+                    {resendingOtp ? 'Sending code...' : 'Resend 6-digit code'}
                   </button>
 
                   <Link to="/login" className="text-slate-600 hover:text-slate-900 font-medium">
-                    Go to Sign In
+                    Already verified? Sign in →
                   </Link>
                 </div>
               </form>
             ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Role Selector */}
-              <div className="p-1 rounded-xl bg-[#F3F1FC] border border-purple-100 grid grid-cols-2 gap-1">
+              <div className="p-1.5 rounded-[0.875rem] bg-[#F3F1FC] border border-purple-100 grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => setRole('PATIENT')}
-                  className={`min-h-[46px] px-3 py-2 rounded-lg text-left flex items-center space-x-2.5 transition cursor-pointer ${
+                  className={`min-h-[54px] px-3.5 py-2.5 rounded-[0.625rem] text-left flex items-center gap-2.5 transition cursor-pointer ${
                     role === 'PATIENT'
-                      ? 'bg-white text-[#5B2BE0] shadow-xs border border-purple-200/70'
+                      ? 'bg-white text-[#5B2BE0] shadow-xs border border-purple-200/80'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <UserCheck className="w-4 h-4 shrink-0" />
-                  <div>
-                    <div className="font-bold text-xs sm:text-sm">Patient Account</div>
-                    <div className="text-[11px] text-slate-500">Ask queries &amp; AI checks</div>
+                  <UserCheck className="w-4.5 h-4.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-bold text-[13px] leading-tight">Patient</div>
+                    <div className="text-[11.5px] text-slate-500 mt-0.5 truncate">Consult &amp; AI checks</div>
                   </div>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setRole('DOCTOR')}
-                  className={`min-h-[46px] px-3 py-2 rounded-lg text-left flex items-center space-x-2.5 transition cursor-pointer ${
+                  className={`min-h-[54px] px-3.5 py-2.5 rounded-[0.625rem] text-left flex items-center gap-2.5 transition cursor-pointer ${
                     role === 'DOCTOR'
-                      ? 'bg-white text-[#5B2BE0] shadow-xs border border-purple-200/70'
+                      ? 'bg-white text-[#5B2BE0] shadow-xs border border-purple-200/80'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <Stethoscope className="w-4 h-4 shrink-0" />
-                  <div>
-                    <div className="font-bold text-xs sm:text-sm">Physician (MD)</div>
-                    <div className="text-[11px] text-slate-500">Contribute &amp; build rank</div>
+                  <Stethoscope className="w-4.5 h-4.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-bold text-[13px] leading-tight">Physician (MD)</div>
+                    <div className="text-[11.5px] text-slate-500 mt-0.5 truncate">Verified clinician</div>
                   </div>
                 </button>
               </div>
@@ -402,7 +426,7 @@ const Register = () => {
                       onChange={(e) => setName(e.target.value)}
                       required
                       placeholder={role === 'DOCTOR' ? 'Dr. Rajesh Sharma' : 'Enter your full name'}
-                      className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#5B2BE0] focus:ring-2 focus:ring-purple-100"
+                      className="w-full h-12 pl-10 pr-3 rounded-[0.75rem] border border-slate-300 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15"
                     />
                   </div>
                 </div>
@@ -419,7 +443,7 @@ const Register = () => {
                       onChange={(e) => setEmail(e.target.value)}
                       required
                       placeholder="name@example.com"
-                      className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#5B2BE0] focus:ring-2 focus:ring-purple-100"
+                      className="w-full h-12 pl-10 pr-3 rounded-[0.75rem] border border-slate-300 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15"
                     />
                   </div>
                 </div>
@@ -435,16 +459,34 @@ const Register = () => {
                     onChange={(e) => setPassword(e.target.value)}
                     required
                     placeholder="Minimum 6 characters"
-                    className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#5B2BE0] focus:ring-2 focus:ring-purple-100"
+                    className="w-full h-12 pl-10 pr-10 rounded-[0.75rem] border border-slate-300 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#6d28d9] focus:ring-4 focus:ring-[#7c3aed]/15"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {password && (
+                  <div className="mt-2 space-y-1">
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[1, 2, 3, 4].map((level) => (
+                        <div
+                          key={level}
+                          className={`h-1 rounded-full transition-colors ${
+                            passwordStrength.score >= level ? passwordStrength.barColor : 'bg-slate-200'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <p className={`text-[11px] font-semibold ${passwordStrength.textColor}`}>
+                      Password strength: {passwordStrength.label}
+                    </p>
+                  </div>
+                )}
               </div>
 
               {role === 'DOCTOR' && (
@@ -581,7 +623,7 @@ const Register = () => {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full h-12 rounded-xl bg-gradient-to-r from-[#5B2BE0] to-[#7C3AED] hover:from-[#5123CA] hover:to-[#6D28D9] text-white text-sm sm:text-base font-bold shadow-md shadow-purple-600/20 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-60 transition"
+                className="w-full h-12 rounded-[0.75rem] bg-gradient-to-r from-[#6d28d9] to-[#7c3aed] hover:from-[#5b21b6] hover:to-[#6d28d9] text-white text-sm sm:text-base font-bold shadow-[0_8px_22px_rgba(109,40,217,0.25)] hover:-translate-y-0.5 hover:shadow-[0_12px_26px_rgba(109,40,217,0.32)] active:scale-[0.99] flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-60 transition-all"
               >
                 {loading ? (
                   <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -600,6 +642,7 @@ const Register = () => {
               <div className="pt-1">
                 <GoogleSignInButton
                   mode="register"
+                  size="md"
                   disabled={loading}
                   onCredential={async (credential) => {
                     setError('');
@@ -618,14 +661,11 @@ const Register = () => {
                     } catch (err) {
                       const msg = err?.response?.data?.message || 'Google Sign-Up failed.';
                       setError(msg);
-                      toast.error(msg);
                     } finally {
                       setLoading(false);
                     }
                   }}
-                  onUnconfiguredClick={() =>
-                    toast.info('Add GOOGLE_CLIENT_ID from Google Cloud Console in backend/.env to enable Google Sign-Up.')
-                  }
+                  onError={(msg) => setError(msg)}
                 />
               </div>
             )}

@@ -489,6 +489,9 @@ router.put('/:id/status', authenticateToken, async (req, res) => {
 
     const isOwner = existingQuery.patientId?.toString() === req.user._id.toString();
     const isVerifiedDoctor = req.user.role === 'DOCTOR' && req.user.status === 'VERIFIED';
+    if (status === 'CLOSED' && !isOwner && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ message: 'Only the patient who posted this inquiry or an admin may close it.' });
+    }
     if (!isOwner && !isVerifiedDoctor && req.user.role !== 'ADMIN') {
       return res.status(403).json({ message: 'Unauthorized status update on inquiry.' });
     }

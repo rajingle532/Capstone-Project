@@ -28,6 +28,7 @@ import { RankBadge, parseRankLevel, Button } from '../components/ui';
 import DoctorQueryCard from '../components/doctor/DoctorQueryCard';
 import ReputationModal from '../components/doctor/ReputationModal';
 import SessionsHistoryView from '../components/doctor/SessionsHistoryView';
+import { DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 
 const CATEGORIES = ['All', 'General', 'Cardiology', 'Dermatology', 'Neurology', 'Pediatrics', 'Orthopedics'];
 
@@ -71,6 +72,10 @@ const DoctorDashboard = () => {
   const availability = user?.availability || 'OFFLINE';
   const [approving, setApproving] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [onboardingSpecialty, setOnboardingSpecialty] = useState(user?.specialty || 'General');
+  const [onboardingLicense, setOnboardingLicense] = useState('');
+  const [savingOnboarding, setSavingOnboarding] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
 
   const [reputationData, setReputationData] = useState(null);
   const [reputationModalOpen, setReputationModalOpen] = useState(false);
@@ -450,25 +455,128 @@ const DoctorDashboard = () => {
               </div>
             </div>
 
-            <div className="p-5 rounded-2xl bg-purple-50/70 border border-purple-200 text-left space-y-3">
-              <div className="flex items-center space-x-2 text-[#5B2BE0] font-extrabold text-xs">
-                <Sparkles className="w-4 h-4" />
-                <span>Prototype Admin Fast-Track</span>
+            {DEMO_MODE_ENABLED ? (
+              <div className="p-5 rounded-2xl bg-purple-50/70 border border-purple-200 text-left space-y-3">
+                <div className="flex items-center space-x-2 text-[#5B2BE0] font-extrabold text-xs">
+                  <Sparkles className="w-4 h-4" />
+                  <span>Prototype Admin Fast-Track</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Simulate instant administrative verification to unlock the Physician Command Center, triage queue, follow-ups, and live consultations.
+                </p>
+                <Button
+                  variant="brand"
+                  size="md"
+                  isLoading={approving}
+                  onClick={handleApproveAccount}
+                  className="w-full"
+                  icon={CheckCircle2}
+                >
+                  Simulate Admin Verification Approval
+                </Button>
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Simulate instant administrative verification to unlock the Physician Command Center, triage queue, follow-ups, and live consultations.
-              </p>
-              <Button
-                variant="brand"
-                size="md"
-                isLoading={approving}
-                onClick={handleApproveAccount}
-                className="w-full"
-                icon={CheckCircle2}
-              >
-                Simulate Admin Verification Approval
-              </Button>
-            </div>
+            ) : (
+              <div className="p-5 rounded-2xl bg-[#F8F9FE] border border-purple-200/80 text-left space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
+                    Medical License Details
+                  </span>
+                  <button
+                    type="button"
+                    disabled={refreshingStatus}
+                    onClick={async () => {
+                      setRefreshingStatus(true);
+                      try {
+                        const { data } = await api.get('/auth/me');
+                        if (data?.user) {
+                          updateUser(data.user);
+                          if (data.user.status === 'VERIFIED') {
+                            toast.success('Your medical credentials have been approved!');
+                          } else {
+                            toast.info('Your application is still in the Admin review queue.');
+                          }
+                        }
+                      } catch {
+                        toast.error('Could not check verification status right now.');
+                      } finally {
+                        setRefreshingStatus(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5B2BE0] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                    <span>Refresh Status</span>
+                  </button>
+                </div>
+                {String(user?.credentials || '').includes('Google OAuth Onboarding') && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+                    Action Needed: Add your official Medical License # below so our Administrator can verify your account.
+                  </div>
+                )}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!onboardingLicense.trim()) {
+                      toast.error('Please enter your official Medical License Number.');
+                      return;
+                    }
+                    setSavingOnboarding(true);
+                    try {
+                      const { data } = await api.put('/doctors/me/onboarding', {
+                        specialty: onboardingSpecialty,
+                        licenseNumber: onboardingLicense.trim(),
+                      });
+                      if (data?.doctor) {
+                        updateUser({
+                          specialty: data.doctor.specialty,
+                          credentials: data.doctor.credentials,
+                        });
+                      }
+                      toast.success('Credentials updated cleanly for Administrator review.');
+                      setOnboardingLicense('');
+                    } catch (err) {
+                      toast.error(err?.response?.data?.message || 'Unable to update credentials.');
+                    } finally {
+                      setSavingOnboarding(false);
+                    }
+                  }}
+                  className="grid sm:grid-cols-3 gap-2.5 pt-1"
+                >
+                  <select
+                    value={onboardingSpecialty}
+                    onChange={(e) => setOnboardingSpecialty(e.target.value)}
+                    aria-label="Primary Specialty"
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                  >
+                    {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={onboardingLicense}
+                    onChange={(e) => setOnboardingLicense(e.target.value)}
+                    placeholder="Update License # (e.g. MD-2026-4410)"
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                  />
+                  <Button
+                    type="submit"
+                    variant="brand"
+                    size="sm"
+                    isLoading={savingOnboarding}
+                    className="w-full"
+                    icon={FileCheck}
+                  >
+                    Save License
+                  </Button>
+                </form>
+                <p className="text-[11px] text-slate-500">
+                  Your license is verified manually by a ByteMed Platform Administrator before unlocking clinical replies and live video calls.
+                </p>
+              </div>
+            )}
           </div>
         </div>
       </div>

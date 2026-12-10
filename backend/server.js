@@ -62,6 +62,11 @@ const authRateLimiter = createRateLimiter({
   max: 80,
   message: 'Too many authentication attempts. Please wait a few minutes and try again.',
 });
+const sensitiveAuthLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 35,
+  message: 'Too many security or login attempts. Please wait 5 minutes and try again.',
+});
 const aiRateLimiter = createRateLimiter({
   windowMs: 5 * 60 * 1000,
   max: 120,
@@ -290,6 +295,10 @@ io.on('connection', (socket) => {
 });
 
 // API Routes
+app.use('/api/auth/login', sensitiveAuthLimiter);
+app.use('/api/auth/forgot-password', sensitiveAuthLimiter);
+app.use('/api/auth/reset-password', sensitiveAuthLimiter);
+app.use('/api/auth/verify-email', sensitiveAuthLimiter);
 app.use('/api/auth', authRateLimiter, authRoutes);
 app.use('/api/queries', queryRoutes);
 app.use('/api/responses', responseRoutes);

@@ -11,6 +11,9 @@ import { Modal } from './ui';
 const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
   const { user, updateSessionToken, logout } = useContext(AuthContext);
   const toast = useToast();
+  const needsInitialPassword =
+    user?.hasPassword === false ||
+    (user?.authProvider === 'GOOGLE' && user?.hasPassword !== true);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -29,14 +32,19 @@ const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
     }
     setSaving(true);
     try {
-      const { data } = await api.post('/auth/change-password', {
-        currentPassword,
-        newPassword,
-      });
+      const payload = needsInitialPassword
+        ? { newPassword }
+        : { currentPassword, newPassword };
+      const { data } = await api.post('/auth/change-password', payload);
       if (data?.token && data?.user) {
         updateSessionToken(data.token, data.user);
       }
-      toast.success('Password updated cleanly! Other active sessions were signed out.');
+      toast.success(
+        data?.message ||
+          (needsInitialPassword
+            ? 'Password added! You can now sign in with Google or Email + Password.'
+            : 'Password updated cleanly! Other active sessions were signed out.')
+      );
       onClose();
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Could not update password.');
@@ -69,22 +77,24 @@ const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
       subtitle="Rotate your credentials or immediately revoke access across all signed-in devices"
     >
       <div className="space-y-4 text-xs sm:text-sm text-slate-800">
-        {user?.authProvider === 'GOOGLE' && (
-          <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#5B2BE0]">
-            Signed in with Google ({user.email}). To add an email/password fallback login, use &ldquo;Forgot password?&rdquo; on the sign-in page.
+        {needsInitialPassword && (
+          <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#4C1D95] leading-relaxed">
+            <strong>Google-linked account ({user?.email}):</strong> Add a ByteMed password below so you can sign in with <strong>either</strong> Google or Email + Password anytime.
           </div>
         )}
         <form onSubmit={handleChangePassword} className="space-y-3">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Current Password</label>
-            <input
-              type="password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              required
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-            />
-          </div>
+          {!needsInitialPassword && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Current Password</label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -127,7 +137,13 @@ const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
               className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>{saving ? 'Updating...' : 'Update Password'}</span>
+              <span>
+                {saving
+                  ? 'Saving...'
+                  : needsInitialPassword
+                  ? 'Enable Email Password'
+                  : 'Update Password'}
+              </span>
             </button>
           </div>
         </form>

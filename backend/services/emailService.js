@@ -85,6 +85,9 @@ async function sendMail({ to, subject, text, html }) {
   if (!status.emailEnabled) {
     return { sent: false, provider: 'disabled', reason: 'No SMTP or Resend email credentials configured.' };
   }
+  if (typeof to === 'string' && to.trim().toLowerCase().endsWith('.invalid')) {
+    return { sent: false, provider: 'test-suppressed', reason: 'Suppressed SMTP delivery for RFC .invalid test domain.' };
+  }
 
   try {
     if (status.provider === 'resend') {
@@ -151,13 +154,23 @@ async function sendVerificationOtpEmail({ to, name, otp }) {
   return sendMail({ to, subject, text, html });
 }
 
-async function sendPasswordResetEmail({ to, name, resetToken }) {
+async function sendPasswordResetEmail({ to, name, resetToken, resetOtp }) {
   const baseUrl = resolveFrontendBaseUrl();
-  const resetLink = `${baseUrl}/login?resetToken=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(to)}`;
+  const resetLink = `${baseUrl}/reset-password?token=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(to)}`;
   const safeName = escapeHtml(name || 'there');
-  const safeToken = escapeHtml(resetToken);
+  const safeOtp = resetOtp ? escapeHtml(resetOtp) : '';
   const subject = 'Reset your ByteMed password';
-  const text = `Hi ${name || 'there'},\n\nWe received a request to reset your ByteMed password.\n\nOpen this link to set a new password (expires in 15 minutes):\n${resetLink}\n\nOr paste this reset token in the Reset Password screen:\n${resetToken}\n\nIf you did not request this, your password has not been changed.\n`;
+  const otpTextBlock = resetOtp
+    ? `Enter this 6-digit password reset code in ByteMed (expires in 15 minutes):\n${resetOtp}\n\nOr click this secure link directly:\n`
+    : 'Open this link to set a new password (expires in 15 minutes):\n';
+  const text = `Hi ${name || 'there'},\n\nWe received a request to reset your ByteMed password.\n\n${otpTextBlock}${resetLink}\n\nIf you did not request this, your password has not been changed.\n`;
+  const otpHtmlBlock = safeOtp
+    ? `
+        <p style="margin:12px 0 8px;font-size:13px;color:#475569;text-align:center;">Or enter this <strong>6-digit verification code</strong> on the Reset Password screen:</p>
+        <div style="text-align:center;margin:12px 0 18px;padding:16px;background:#F5F3FF;border:1px dashed #8B5CF6;border-radius:10px;font-size:28px;font-weight:800;letter-spacing:8px;color:#5B2BE0;font-family:monospace;">
+          ${safeOtp}
+        </div>`
+    : '';
   const html = `
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#F8F9FE;border-radius:16px;border:1px solid #E2E8F0;">
       <div style="background:linear-gradient(135deg,#180C42,#5B2BE0);padding:20px 24px;border-radius:12px;color:#FFFFFF;">
@@ -174,12 +187,9 @@ async function sendPasswordResetEmail({ to, name, resetToken }) {
             Reset ByteMed Password
           </a>
         </div>
-        <p style="margin:12px 0 6px;font-size:12px;color:#64748B;">Or copy this reset token into the Reset Password box:</p>
-        <div style="padding:10px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;font-family:monospace;font-size:12px;word-break:break-all;color:#0F172A;">
-          ${safeToken}
-        </div>
+        ${otpHtmlBlock}
         <p style="margin:14px 0 0;font-size:12px;color:#64748B;">
-          If you did not request a password reset, you can safely ignore this email.
+          If you did not request a password reset, you can safely ignore this email. Never share this link or code with anyone.
         </p>
       </div>
     </div>`;

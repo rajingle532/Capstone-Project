@@ -16,7 +16,7 @@ const SkinAssessment = require('./models/SkinAssessment');
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bytemed';
 const WIPE_ALL_USERS = process.argv.includes('--wipe-all');
 
-const DEMO_SEED_EMAIL_REGEX = /^(patient\.|doctor\.|security\.test\.).+@/i;
+const DEMO_SEED_EMAIL_REGEX = /^(patient\.|doctor\.|security\.test\.|sec_test_|google_hybrid_).+@|\.invalid$/i;
 
 async function initRealWorld() {
   try {

@@ -60,18 +60,21 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(Boolean(initialResetToken));
   const [resetEmail, setResetEmail] = useState(initialResetEmail);
   const [resetStep, setResetStep] = useState(initialResetToken ? 'confirm' : 'request'); // 'request' | 'confirm'
   const [resetToken, setResetToken] = useState(initialResetToken);
+  const [resetOtp, setResetOtp] = useState('');
   const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
   const [verifyOtpModalEmail, setVerifyOtpModalEmail] = useState('');
   const [verifyOtpInput, setVerifyOtpInput] = useState('');
   const [verifyOtpBusy, setVerifyOtpBusy] = useState(false);
 
-  const { login, loginWithGoogle } = useContext(AuthContext);
+  const { login, loginWithGoogle, updateSessionToken } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -87,6 +90,7 @@ const Login = () => {
 
   const handleGoogleLogin = async (credential) => {
     setError('');
+    setErrorCode('');
     setLoading(true);
     try {
       const res = await loginWithGoogle(credential, role);
@@ -96,7 +100,7 @@ const Login = () => {
     } catch (err) {
       const msg = err.response?.data?.message || 'Google Sign-In failed. Please try again.';
       setError(msg);
-      toast.error(msg);
+      setErrorCode(err.response?.data?.code || '');
     } finally {
       setLoading(false);
     }
@@ -105,6 +109,7 @@ const Login = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setErrorCode('');
 
     if (!email.trim() || !password.trim()) {
       setError('Please provide both email and password.');
@@ -124,7 +129,7 @@ const Login = () => {
       }
       const msg = respData?.message || 'Invalid email or password. Please try again.';
       setError(msg);
-      toast.error(msg);
+      setErrorCode(respData?.code || '');
     } finally {
       setLoading(false);
     }
@@ -508,7 +513,26 @@ const Login = () => {
                     className="p-[0.875rem] rounded-[0.75rem] bg-rose-50 border border-rose-300 text-rose-800 text-[0.875rem] font-medium flex items-start gap-[0.625rem]"
                   >
                     <AlertCircle className="w-[1.25rem] h-[1.25rem] text-rose-600 shrink-0 mt-[0.125rem]" strokeWidth={2} />
-                    <span>{error}</span>
+                    <div className="space-y-1.5 min-w-0">
+                      <p>{error}</p>
+                      {errorCode === 'GOOGLE_ONLY_ACCOUNT' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetEmail(email.trim());
+                            setResetStep('request');
+                            setResetToken('');
+                            setResetOtp('');
+                            setResetNewPass('');
+                            setResetConfirmPass('');
+                            setResetModalOpen(true);
+                          }}
+                          className="text-xs font-bold text-[#5B2BE0] hover:underline cursor-pointer"
+                        >
+                          Send password setup email →
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -621,7 +645,9 @@ const Login = () => {
                         setResetEmail(email.trim());
                         setResetStep('request');
                         setResetToken('');
+                        setResetOtp('');
                         setResetNewPass('');
+                        setResetConfirmPass('');
                         setResetModalOpen(true);
                       }}
                       className="min-h-[2.75rem] px-[0.25rem] inline-flex items-center text-[#6d28d9] hover:text-[#4c1d95] hover:underline font-semibold cursor-pointer rounded-[0.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
@@ -652,11 +678,13 @@ const Login = () => {
 
                 <GoogleSignInButton
                   mode="signin"
+                  size="lg"
                   disabled={loading}
                   onCredential={handleGoogleLogin}
-                  onUnconfiguredClick={() =>
-                    toast.info('Add GOOGLE_CLIENT_ID from Google Cloud Console in backend/.env to enable real Continue with Google sign-in.')
-                  }
+                  onError={(msg) => {
+                    setErrorCode('');
+                    setError(msg);
+                  }}
                 />
 
                 {/* Centered Single Account Link Below Button (15px) */}
@@ -734,7 +762,13 @@ const Login = () => {
           isOpen={true}
           onClose={() => setResetModalOpen(false)}
           title="Reset Your Password"
-          subtitle="Request a short-lived security token to set a new ByteMed password"
+          subtitle={
+            resetStep === 'request'
+              ? 'We will send a 6-digit verification code and reset link to your email'
+              : resetToken
+              ? `Choose a new password for ${resetEmail || 'your ByteMed account'}`
+              : `Enter the 6-digit code sent to ${resetEmail}`
+          }
         >
           {resetStep === 'request' ? (
             <form
@@ -743,10 +777,9 @@ const Login = () => {
                 setResetBusy(true);
                 try {
                   const { data } = await api.post('/auth/forgot-password', { email: resetEmail.trim() });
-                  toast.info(data?.message || 'Reset instructions issued.');
-                  if (data?.devResetToken) {
-                    setResetToken(data.devResetToken);
-                  }
+                  toast.info(data?.message || 'Reset instructions sent.');
+                  setResetToken('');
+                  setResetOtp('');
                   setResetStep('confirm');
                 } catch (err) {
                   toast.error(err?.response?.data?.message || 'Unable to process reset request.');
@@ -763,8 +796,8 @@ const Login = () => {
                   required
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                  placeholder="you@gmail.com"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-1">
@@ -780,7 +813,7 @@ const Login = () => {
                   disabled={resetBusy}
                   className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
                 >
-                  {resetBusy ? 'Sending...' : 'Request Reset Token'}
+                  {resetBusy ? 'Sending Email...' : 'Send Reset Code'}
                 </button>
               </div>
             </form>
@@ -788,43 +821,56 @@ const Login = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (resetNewPass !== resetConfirmPass) {
+                  toast.error('Passwords do not match.');
+                  return;
+                }
                 setResetBusy(true);
                 try {
-                  const { data } = await api.post('/auth/reset-password', {
-                    token: resetToken,
-                    newPassword: resetNewPass,
-                  });
-                  toast.success(data?.message || 'Password reset successfully!');
-                  setEmail(resetEmail);
+                  const payload = resetToken
+                    ? { token: resetToken, newPassword: resetNewPass }
+                    : { email: resetEmail.trim(), otp: resetOtp.trim(), newPassword: resetNewPass };
+                  const { data } = await api.post('/auth/reset-password', payload);
+                  toast.success(data?.message || 'Password updated! You can sign in now.');
+                  setEmail(resetEmail.trim());
                   setPassword('');
+                  setError('');
                   setResetModalOpen(false);
                   if (searchParams.has('resetToken')) {
                     setSearchParams({}, { replace: true });
                   }
                 } catch (err) {
-                  toast.error(err?.response?.data?.message || 'Invalid or expired reset token.');
+                  toast.error(err?.response?.data?.message || 'Invalid or expired reset code.');
                 } finally {
                   setResetBusy(false);
                 }
               }}
               className="space-y-3 text-xs sm:text-sm text-slate-800"
             >
-              {DEMO_MODE_ENABLED && resetToken && (
-                <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#5B2BE0]">
-                  Local Dev Mode: Reset token pre-filled cleanly below.
+              {resetToken ? (
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">
+                  Secure email reset link verified. Set your new password below.
                 </div>
+              ) : (
+                <>
+                  <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#4c1d95]">
+                    Check <strong>{resetEmail}</strong> (Inbox or Spam) for your 6-digit password reset code.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">6-Digit Reset Code</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      value={resetOtp}
+                      onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-center font-mono text-base tracking-[0.35em] font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                    />
+                  </div>
+                </>
               )}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Reset Token</label>
-                <input
-                  type="text"
-                  required
-                  value={resetToken}
-                  onChange={(e) => setResetToken(e.target.value)}
-                  placeholder="Paste reset token"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-                />
-              </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">New Password</label>
                 <input
@@ -833,25 +879,64 @@ const Login = () => {
                   minLength={6}
                   value={resetNewPass}
                   onChange={(e) => setResetNewPass(e.target.value)}
-                  placeholder="Min 6 characters"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setResetStep('request')}
-                  className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={resetBusy}
-                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
-                >
-                  {resetBusy ? 'Resetting...' : 'Set New Password'}
-                </button>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetConfirmPass}
+                  onChange={(e) => setResetConfirmPass(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {!resetToken ? (
+                  <button
+                    type="button"
+                    disabled={resetBusy}
+                    onClick={async () => {
+                      setResetBusy(true);
+                      try {
+                        const { data } = await api.post('/auth/forgot-password', { email: resetEmail.trim() });
+                        toast.info(data?.message || 'New reset code sent!');
+                      } catch {
+                        toast.error('Unable to resend reset code.');
+                      } finally {
+                        setResetBusy(false);
+                      }
+                    }}
+                    className="text-xs font-semibold text-[#5B2BE0] hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    Resend code
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetToken('');
+                      setResetStep('request');
+                    }}
+                    className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetBusy || (!resetToken && resetOtp.length !== 6)}
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                  >
+                    {resetBusy ? 'Updating...' : 'Set New Password'}
+                  </button>
+                </div>
               </div>
             </form>
           )}
@@ -875,9 +960,15 @@ const Login = () => {
                   email: verifyOtpModalEmail,
                   otp: verifyOtpInput.trim(),
                 });
-                toast.success(data?.message || 'Email verified! Signing in...');
                 setVerifyOtpModalEmail('');
                 setError('');
+                if (data?.token && data?.user) {
+                  updateSessionToken(data.token, data.user);
+                  toast.success(`Email verified! Welcome to ByteMed, ${data.user.name}!`);
+                  navigateByRole(data.user);
+                } else {
+                  toast.success(data?.message || 'Email verified! You can sign in now.');
+                }
               } catch (err) {
                 toast.error(err?.response?.data?.message || 'Invalid verification code.');
               } finally {

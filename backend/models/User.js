@@ -31,8 +31,11 @@ const UserSchema = new mongoose.Schema({
   emailVerified: { type: Boolean, default: true },
   emailOtpHash: { type: String, default: null },
   emailOtpExpiresAt: { type: Date, default: null },
+  emailOtpAttempts: { type: Number, default: 0 },
   resetPasswordTokenHash: { type: String, default: null },
+  resetPasswordCodeHash: { type: String, default: null },
   resetPasswordExpiresAt: { type: Date, default: null },
+  resetPasswordAttempts: { type: Number, default: 0 },
   lastLoginAt: { type: Date },
 
   // Patient Safety & Health Profile (allergies, conditions, medications)

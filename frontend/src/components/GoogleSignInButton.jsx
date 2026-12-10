@@ -2,17 +2,23 @@ import React, { useEffect, useRef, useState } from 'react';
 import api from '../api';
 
 const EXPLICIT_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+let cachedClientId = EXPLICIT_CLIENT_ID;
 let cachedOAuthConfigPromise = null;
 let googleScriptPromise = null;
 
 function fetchGoogleClientId() {
-  if (EXPLICIT_CLIENT_ID) {
-    return Promise.resolve(EXPLICIT_CLIENT_ID);
+  if (cachedClientId) {
+    return Promise.resolve(cachedClientId);
   }
   if (!cachedOAuthConfigPromise) {
     cachedOAuthConfigPromise = api
       .get('/auth/oauth-config', { timeout: 4000 })
-      .then(({ data }) => (data?.googleEnabled && data?.googleClientId ? String(data.googleClientId) : ''))
+      .then(({ data }) => {
+        const resolved =
+          data?.googleEnabled && data?.googleClientId ? String(data.googleClientId).trim() : '';
+        if (resolved) cachedClientId = resolved;
+        return resolved;
+      })
       .catch(() => '');
   }
   return cachedOAuthConfigPromise;
@@ -20,7 +26,7 @@ function fetchGoogleClientId() {
 
 function loadGoogleIdentityScript(timeoutMs = 7000) {
   if (typeof window === 'undefined') return Promise.resolve(false);
-  if (window.google?.accounts?.id) return Promise.resolve(true);
+  if (window.google?.accounts?.oauth2) return Promise.resolve(true);
 
   if (!googleScriptPromise) {
     googleScriptPromise = new Promise((resolve) => {
@@ -41,12 +47,11 @@ function loadGoogleIdentityScript(timeoutMs = 7000) {
       }
 
       const handleLoad = () => {
-        if (window.google?.accounts?.id) {
+        if (window.google?.accounts?.oauth2) {
           done(true);
           return;
         }
-        // In rare cases GSI populates one microtask/tick after the script load event
-        setTimeout(() => done(Boolean(window.google?.accounts?.id)), 150);
+        setTimeout(() => done(Boolean(window.google?.accounts?.oauth2)), 150);
       };
 
       const handleError = () => {
@@ -58,7 +63,7 @@ function loadGoogleIdentityScript(timeoutMs = 7000) {
       script.addEventListener('error', handleError, { once: true });
 
       const timerId = setTimeout(() => {
-        if (window.google?.accounts?.id) {
+        if (window.google?.accounts?.oauth2) {
           done(true);
         } else {
           googleScriptPromise = null;
@@ -68,7 +73,7 @@ function loadGoogleIdentityScript(timeoutMs = 7000) {
 
       if (!existing) {
         document.head.appendChild(script);
-      } else if (window.google?.accounts?.id) {
+      } else if (window.google?.accounts?.oauth2) {
         done(true);
       }
     });
@@ -76,25 +81,39 @@ function loadGoogleIdentityScript(timeoutMs = 7000) {
   return googleScriptPromise;
 }
 
+const SIZE_CLASSES = {
+  md: 'h-12 text-sm sm:text-[0.9375rem]',
+  lg: 'h-[3.5rem] text-[0.95rem]',
+};
+
 /**
- * Official Google Identity Services button ("Continue with Google") for real-world OAuth 2.0 Sign-In.
+ * Industry-standard full-width custom Google Sign-In button backed by Google OAuth 2.0 Token Client
+ * + server-side OpenID tokeninfo audience verification. Matches ByteMed primary button geometry cleanly.
  */
-const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential }) => {
-  const [clientId, setClientId] = useState(EXPLICIT_CLIENT_ID);
-  const [gsiReady, setGsiReady] = useState(false);
-  const [gsiFailed, setGsiFailed] = useState(false);
-  const containerRef = useRef(null);
+const GoogleSignInButton = ({
+  mode = 'signin',
+  size = 'lg',
+  disabled = false,
+  onCredential,
+  onError,
+}) => {
+  const [clientId, setClientId] = useState(cachedClientId);
+  const [authorizing, setAuthorizing] = useState(false);
   const onCredentialRef = useRef(onCredential);
+  const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onCredentialRef.current = onCredential;
-  }, [onCredential]);
+    onErrorRef.current = onError;
+  }, [onCredential, onError]);
 
   useEffect(() => {
     let active = true;
     fetchGoogleClientId().then((resolvedId) => {
       if (active && resolvedId) {
         setClientId(resolvedId);
+        // Pre-warm Google GSI client script in background without blocking UI render
+        loadGoogleIdentityScript().catch(() => {});
       }
     });
     return () => {
@@ -102,90 +121,104 @@ const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential })
     };
   }, []);
 
-  useEffect(() => {
-    if (!clientId) return undefined;
-    let active = true;
-
-    loadGoogleIdentityScript().then((loaded) => {
-      if (!active) return;
-      if (!loaded || !containerRef.current || !window.google?.accounts?.id) {
-        setGsiFailed(true);
+  const handleClick = async () => {
+    if (disabled || authorizing) return;
+    setAuthorizing(true);
+    try {
+      const resolvedId = clientId || (await fetchGoogleClientId());
+      const loaded = await loadGoogleIdentityScript();
+      if (!resolvedId || !loaded || !window.google?.accounts?.oauth2) {
+        setAuthorizing(false);
+        onErrorRef.current?.('Google Sign-In could not load. Please check your internet connection or ad-blocker.');
         return;
       }
 
-      window.google.accounts.id.initialize({
-        client_id: clientId,
-        callback: (resp) => {
-          if (resp?.credential && onCredentialRef.current) {
-            onCredentialRef.current(resp.credential);
+      const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: resolvedId,
+        scope: 'openid email profile',
+        prompt: 'select_account',
+        callback: async (tokenResponse) => {
+          if (tokenResponse?.error || !tokenResponse?.access_token) {
+            setAuthorizing(false);
+            if (tokenResponse?.error && tokenResponse.error !== 'access_denied') {
+              onErrorRef.current?.('Google authentication could not complete. Please try again.');
+            }
+            return;
+          }
+          try {
+            await onCredentialRef.current?.({ accessToken: tokenResponse.access_token });
+          } finally {
+            setAuthorizing(false);
           }
         },
-        auto_select: false,
-        cancel_on_tap_outside: true,
+        error_callback: (err) => {
+          setAuthorizing(false);
+          if (err?.type === 'popup_failed_to_open') {
+            onErrorRef.current?.('Browser blocked the Google Sign-In popup. Please allow popups for this site.');
+          }
+        },
       });
 
-      const renderSizedButton = () => {
-        if (!active || !containerRef.current || !window.google?.accounts?.id) return;
-        containerRef.current.innerHTML = '';
-        const measuredWidth =
-          containerRef.current.parentElement?.getBoundingClientRect().width ||
-          containerRef.current.clientWidth ||
-          340;
-        const buttonWidth = Math.min(400, Math.max(240, Math.floor(measuredWidth)));
-        window.google.accounts.id.renderButton(containerRef.current, {
-          theme: 'outline',
-          size: 'large',
-          type: 'standard',
-          shape: 'rectangular',
-          text: mode === 'register' ? 'signup_with' : 'continue_with',
-          width: buttonWidth,
-          logo_alignment: 'center',
-        });
-        setGsiFailed(false);
-        setGsiReady(true);
-      };
+      tokenClient.requestAccessToken();
+    } catch {
+      setAuthorizing(false);
+      onErrorRef.current?.('Unable to start Google Sign-In right now.');
+    }
+  };
 
-      requestAnimationFrame(renderSizedButton);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [clientId, mode]);
-
-  if (!clientId || gsiFailed) {
+  if (!clientId) {
     return null;
   }
 
+  const label = mode === 'register' ? 'Sign up with Google' : 'Continue with Google';
+  const sizeClass = SIZE_CLASSES[size] || SIZE_CLASSES.lg;
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-3 my-1">
+    <div className="space-y-3.5">
+      <div className="flex items-center gap-3">
         <div className="flex-1 h-px bg-slate-200" />
-        <span className="text-xs font-medium uppercase tracking-wider text-slate-400">or</span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400 select-none">
+          or
+        </span>
         <div className="flex-1 h-px bg-slate-200" />
       </div>
 
-      <div
-        className={`relative w-full max-w-[400px] mx-auto transition-opacity ${
-          disabled ? 'opacity-50 pointer-events-none' : 'opacity-100'
-        }`}
+      <button
+        type="button"
+        onClick={handleClick}
+        disabled={disabled || authorizing}
+        aria-label={label}
+        className={`w-full ${sizeClass} rounded-[0.75rem] border border-slate-300 bg-white hover:bg-[#F8F9FE] hover:border-purple-300 text-slate-800 font-semibold shadow-[0_1px_2px_rgba(15,23,42,0.05)] hover:shadow-sm active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#6d28d9] transition-all duration-150 flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed`}
       >
-        <div
-          ref={containerRef}
-          className={`w-full min-h-[44px] flex items-center justify-center transition-opacity ${
-            gsiReady ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
-        />
-        {!gsiReady && (
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 h-[44px] rounded-md border border-slate-200 bg-slate-50 animate-pulse flex items-center justify-center gap-2 text-xs font-medium text-slate-400"
-          >
-            <span className="w-3.5 h-3.5 rounded-full border-2 border-slate-300 border-t-slate-500 animate-spin" />
-            <span>Preparing Google Sign-In</span>
-          </div>
+        {authorizing ? (
+          <>
+            <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-[#6d28d9] animate-spin shrink-0" />
+            <span>Connecting to Google...</span>
+          </>
+        ) : (
+          <>
+            <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.3 0 6.08-1.09 8.105-2.96l-3.88-3.05c-1.08.72-2.47 1.15-4.225 1.15-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.04 21.14 7.19 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.03 14c-.25-.72-.39-1.49-.39-2.29s.14-1.57.39-2.29V6.28H1.03A11.98 11.98 0 0 0 0 11.71c0 1.93.46 3.76 1.03 5.43l4-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.29 0 12 0 7.19 0 3.04 2.86 1.03 7.01l4 3.14c.98-2.95 3.73-5.4 6.97-5.4Z"
+              />
+            </svg>
+            <span>{label}</span>
+          </>
         )}
-      </div>
+      </button>
     </div>
   );
 };
