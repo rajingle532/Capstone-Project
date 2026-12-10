@@ -275,7 +275,7 @@ _MODEL_STATE: Optional[Dict[str, Any]] = None
 _AUTO_DOWNLOAD_ATTEMPTED: bool = False
 DEFAULT_WEIGHTS_URL = os.environ.get(
     "BYTEMED_CKPT_URL",
-    "https://github.com/rajingle532/Capstone-Project/releases/download/v1.0-weights/CBM_ByteMed_finetuned.pth",
+    "https://huggingface.co/spaces/OmkarRaj/bytemed-ml/resolve/main/CBM_ByteMed_finetuned.pth",
 )
 
 
@@ -767,6 +767,8 @@ async def assess_skin_image(
 
 if os.environ.get("SPACE_ID"):
     try:
+        # Disable Gradio 5/6 Node SSR proxy so uvicorn owns port 7860 cleanly without Errno 98
+        os.environ["GRADIO_SSR_MODE"] = "false"
         import gradio as gr
 
         def _hf_status_check():
