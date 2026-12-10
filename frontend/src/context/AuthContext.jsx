@@ -44,6 +44,27 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(parseInitialUser);
   const [loading, setLoading] = useState(() => Boolean(readStoredSession().token));
 
+  const logout = useCallback(() => {
+    const tabToken = sessionStorage.getItem('token');
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('user');
+    if (!tabToken || localStorage.getItem('token') === tabToken) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+    }
+    refreshSocketAuth();
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    const onRevoked = () => {
+      refreshSocketAuth();
+      setUser(null);
+    };
+    window.addEventListener('bytemed:auth-revoked', onRevoked);
+    return () => window.removeEventListener('bytemed:auth-revoked', onRevoked);
+  }, []);
+
   useEffect(() => {
     const { token, userStr, fromSession } = readStoredSession();
     if (!userStr || !token) return;
@@ -63,8 +84,11 @@ export const AuthProvider = ({ children }) => {
           setUser(data.user);
         }
       })
-      .catch(() => {
-        // Token may be invalid or server offline; keep stored user cleanly
+      .catch((err) => {
+        const status = err?.response?.status;
+        if (active && (status === 401 || status === 403 || status === 404)) {
+          logout();
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -73,7 +97,7 @@ export const AuthProvider = ({ children }) => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [logout]);
 
   const updateUser = useCallback((updatedData) => {
     setUser((prev) => {
@@ -81,6 +105,20 @@ export const AuthProvider = ({ children }) => {
       persistUserInCurrentTab(newUser);
       return newUser;
     });
+  }, []);
+
+  const updateSessionToken = useCallback((token, userData) => {
+    if (token) {
+      sessionStorage.setItem('token', token);
+      localStorage.setItem('token', token);
+    }
+    if (userData) {
+      const serialized = JSON.stringify(userData);
+      sessionStorage.setItem('user', serialized);
+      localStorage.setItem('user', serialized);
+      setUser(userData);
+    }
+    refreshSocketAuth();
   }, []);
 
   const login = useCallback(async (email, password, role) => {
@@ -100,21 +138,9 @@ export const AuthProvider = ({ children }) => {
     await api.post('/auth/register', userData);
   }, []);
 
-  const logout = useCallback(() => {
-    const tabToken = sessionStorage.getItem('token');
-    sessionStorage.removeItem('token');
-    sessionStorage.removeItem('user');
-    if (!tabToken || localStorage.getItem('token') === tabToken) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-    }
-    refreshSocketAuth();
-    setUser(null);
-  }, []);
-
   const value = useMemo(
-    () => ({ user, setUser, updateUser, login, register, logout, loading }),
-    [user, updateUser, login, register, logout, loading]
+    () => ({ user, setUser, updateUser, updateSessionToken, login, register, logout, loading }),
+    [user, updateUser, updateSessionToken, login, register, logout, loading]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

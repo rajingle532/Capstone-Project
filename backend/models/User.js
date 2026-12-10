@@ -24,6 +24,10 @@ const UserSchema = new mongoose.Schema({
     enum: ['ACTIVE', 'RESTRICTED', 'SUSPENDED', 'DEACTIVATED'], 
     default: 'ACTIVE' 
   },
+  tokenVersion: { type: Number, default: 0 },
+  resetPasswordTokenHash: { type: String, default: null },
+  resetPasswordExpiresAt: { type: Date, default: null },
+  lastLoginAt: { type: Date },
 
   // Patient Safety & Health Profile (allergies, conditions, medications)
   healthProfile: {

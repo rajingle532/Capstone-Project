@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 const Query = require('../models/Query');
-const { authenticateToken, requireRole } = require('../middleware/auth');
+const { authenticateToken, requireRole, requireVerifiedDoctor } = require('../middleware/auth');
 const { analyzeQuery } = require('../services/aiService');
 const { generateChatCompletion, generateStructuredJson, getLlmStatus } = require('../services/llmClient');
 
@@ -1067,7 +1067,7 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
  * Physician-only AI Clinical Scribe Copilot: drafts structured, allergy-aware clinical guidance
  * with red-flag escalation & follow-up points for human doctor review before publishing.
  */
-router.post('/doctor-draft', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.post('/doctor-draft', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const {
       queryId = null,

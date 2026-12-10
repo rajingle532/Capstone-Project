@@ -1,5 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { logAudit } = require('../services/auditService');
@@ -8,6 +9,19 @@ const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
 const router = express.Router();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_REGISTER_ROLES = new Set(['PATIENT', 'DOCTOR']);
+const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+function issueAuthToken(user) {
+  return jwt.sign(
+    { id: user._id, role: user.role, status: user.status, tv: Number(user.tokenVersion ?? 0) },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+}
+
+function hashResetToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken || '')).digest('hex');
+}
 
 function sanitizeStringList(input, maxItems = 15, maxLen = 80) {
   const arr = Array.isArray(input)
@@ -160,8 +174,8 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
-    if (user.accountState === 'SUSPENDED') {
-      return res.status(403).json({ message: 'This account has been suspended by trust & safety moderators.' });
+    if (user.accountState === 'SUSPENDED' || user.accountState === 'DEACTIVATED') {
+      return res.status(403).json({ message: 'This account has been suspended or deactivated by trust & safety moderators.' });
     }
 
     const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
@@ -176,12 +190,11 @@ router.post('/login', async (req, res) => {
         message: `This account is registered as a ${expectedTab}. Please switch to the ${expectedTab} tab to sign in.`
       });
     }
-    
-    const token = jwt.sign(
-      { id: user._id, role: user.role, status: user.status }, 
-      JWT_SECRET, 
-      { expiresIn: '7d' }
-    );
+
+    user.lastLoginAt = new Date();
+    await user.save();
+
+    const token = issueAuthToken(user);
 
     res.json({
       token,
@@ -192,20 +205,158 @@ router.post('/login', async (req, res) => {
   }
 });
 
-router.get('/me', async (req, res) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).json({ message: 'No token provided' });
-    const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const user = await User.findById(decoded.id).select('-password');
-    if (!user) return res.status(404).json({ message: 'User not found' });
+router.get('/me', authenticateToken, (req, res) => {
+  res.json({
+    user: serializeUser(req.user),
+  });
+});
 
-    res.json({
+router.post('/change-password', authenticateToken, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+      return res.status(400).json({ message: 'Provide both current and new password.' });
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ message: 'New password must be between 6 and 128 characters long.' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ message: 'New password must differ from your current password.' });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ message: 'User not found.' });
+
+    const matches = await bcrypt.compare(currentPassword, user.password);
+    if (!matches) {
+      return res.status(401).json({ message: 'Current password is incorrect.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
+    await user.save();
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'PASSWORD_CHANGED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { tokenVersion: user.tokenVersion },
+    });
+
+    const token = issueAuthToken(user);
+    return res.json({
+      message: 'Password updated and previous sessions revoked.',
+      token,
       user: serializeUser(user),
     });
   } catch (err) {
-    res.status(401).json({ message: 'Invalid token' });
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/logout-all', authenticateToken, async (req, res) => {
+  try {
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $inc: { tokenVersion: 1 } },
+      { returnDocument: 'after' }
+    ).select('-password');
+    if (!user) return res.status(404).json({ message: 'User not found.' });
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'SESSIONS_REVOKED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { tokenVersion: user.tokenVersion },
+    });
+
+    return res.json({ message: 'All active sessions have been revoked. Please sign in again.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid email address.' });
+    }
+
+    const user = await User.findOne({ email: cleanEmail });
+    const genericMsg = 'If an active ByteMed account matches that email, password reset instructions have been issued.';
+
+    if (!user || user.accountState === 'SUSPENDED' || user.accountState === 'DEACTIVATED') {
+      return res.json({ message: genericMsg });
+    }
+
+    const rawResetToken = crypto.randomBytes(24).toString('hex');
+    user.resetPasswordTokenHash = hashResetToken(rawResetToken);
+    user.resetPasswordExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await user.save();
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'PASSWORD_RESET_REQUESTED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { expiresInMinutes: 15 },
+    });
+
+    const isDevMode = process.env.NODE_ENV !== 'production' && process.env.RETURN_DEV_RESET_TOKEN !== 'false';
+    return res.json({
+      message: genericMsg,
+      ...(isDevMode ? { devResetToken: rawResetToken } : {}),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { token, newPassword } = req.body || {};
+    const cleanToken = typeof token === 'string' ? token.trim() : '';
+    if (!cleanToken || typeof newPassword !== 'string') {
+      return res.status(400).json({ message: 'Reset token and new password are required.' });
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ message: 'Password must be between 6 and 128 characters long.' });
+    }
+
+    const tokenHash = hashResetToken(cleanToken);
+    const user = await User.findOne({
+      resetPasswordTokenHash: tokenHash,
+      resetPasswordExpiresAt: { $gt: new Date() },
+    });
+
+    if (!user) {
+      return res.status(400).json({ message: 'Invalid or expired password reset token.' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.resetPasswordTokenHash = null;
+    user.resetPasswordExpiresAt = null;
+    user.tokenVersion = Number(user.tokenVersion ?? 0) + 1;
+    await user.save();
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'PASSWORD_RESET_COMPLETED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { tokenVersion: user.tokenVersion },
+    });
+
+    return res.json({ message: 'Password has been reset successfully. You can now sign in.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 

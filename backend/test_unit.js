@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { resolveJwtSecret } = require('./middleware/auth');
+const { resolveJwtSecret, requireVerifiedDoctor } = require('./middleware/auth');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
 const { analyzeQuery, evaluateDoctorResponseSync } = require('./services/aiService');
 const { resolveRank, RANKS } = require('./services/reputationService');
@@ -212,4 +212,34 @@ test('doctorRoutes resolveIceConfig supports stun-only and static TURN relay con
     if (prevMetered === undefined) delete process.env.METERED_TURN_API_URL;
     else process.env.METERED_TURN_API_URL = prevMetered;
   }
+});
+
+test('requireVerifiedDoctor enforces VERIFIED status for doctors and allows ADMIN', () => {
+  const invoke = (user) => {
+    let statusCode = 200;
+    let body = null;
+    let nextCalled = false;
+    const req = user ? { user } : {};
+    const res = {
+      status(code) {
+        statusCode = code;
+        return res;
+      },
+      json(payload) {
+        body = payload;
+        return res;
+      },
+    };
+    requireVerifiedDoctor(req, res, () => {
+      nextCalled = true;
+    });
+    return { statusCode, body, nextCalled };
+  };
+
+  assert.equal(invoke(null).statusCode, 401);
+  assert.equal(invoke({ role: 'PATIENT', status: 'VERIFIED' }).statusCode, 403);
+  assert.equal(invoke({ role: 'DOCTOR', status: 'PENDING' }).statusCode, 403);
+  assert.equal(invoke({ role: 'DOCTOR', status: 'REJECTED' }).statusCode, 403);
+  assert.equal(invoke({ role: 'DOCTOR', status: 'VERIFIED' }).nextCalled, true);
+  assert.equal(invoke({ role: 'ADMIN', status: 'VERIFIED' }).nextCalled, true);
 });

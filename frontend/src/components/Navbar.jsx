@@ -7,11 +7,12 @@ import { getSocket } from '../socket';
 import {
   LogOut, ShieldCheck, User, HeartPulse, Trophy, LayoutDashboard,
   ChevronDown, Stethoscope, UserCheck, Clock,
-  Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck
+  Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck, Lock
 } from 'lucide-react';
 import RankBadge from './ui/RankBadge';
 import { parseRankLevel } from './ui/rankUtils';
 import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
+import SecurityAccountModal from './SecurityAccountModal';
 
 const DEMO_ICON_MAP = {
   patient: UserCheck,
@@ -31,6 +32,7 @@ const Navbar = () => {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [switching, setSwitching] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
@@ -585,8 +587,19 @@ const Navbar = () => {
                     </div>
                   )}
 
-                  {/* Sign Out Button */}
-                  <div className="pt-2 border-t border-slate-100">
+                  {/* Account Security & Sign Out */}
+                  <div className="pt-2 border-t border-slate-100 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setSecurityModalOpen(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl text-xs font-semibold border border-transparent flex items-center justify-center space-x-1.5 transition cursor-pointer text-slate-700 hover:text-[#5B2BE0] hover:bg-purple-50 hover:border-purple-200"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Password & Sessions</span>
+                    </button>
                     <button
                       onClick={handleLogout}
                       className="w-full py-2.5 px-3 rounded-xl text-xs font-semibold border border-transparent flex items-center justify-center space-x-1.5 transition cursor-pointer text-rose-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200"
@@ -620,6 +633,12 @@ const Navbar = () => {
 
         </div>
       </div>
+      {securityModalOpen && (
+        <SecurityAccountModal
+          onClose={() => setSecurityModalOpen(false)}
+          onSignedOutAll={() => navigate('/login')}
+        />
+      )}
     </header>
   );
 };

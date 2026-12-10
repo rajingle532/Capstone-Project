@@ -3,7 +3,6 @@ const http = require('http');
 const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
-const jwt = require('jsonwebtoken');
 require('dotenv').config();
 
 const authRoutes = require('./routes/authRoutes');
@@ -19,9 +18,8 @@ const mediaRoutes = require('./routes/mediaRoutes');
 const { startReservationWorker } = require('./services/reservationWorker');
 const realtimeBus = require('./services/realtimeBus');
 const LiveSession = require('./models/LiveSession');
-const User = require('./models/User');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
-const { JWT_SECRET } = require('./middleware/auth');
+const { verifyJwtAndLoadActiveUser } = require('./middleware/auth');
 
 function resolveCorsOrigin() {
   const raw = (process.env.CORS_ORIGIN || '').trim();
@@ -73,7 +71,14 @@ const aiRateLimiter = createRateLimiter({
 // Active room in-memory chat cache (scoped to current call; cleared on session-ended)
 const activeRoomChats = new Map();
 
-// Authenticate every Socket.IO handshake using signed JWT before joining rooms or sending Rx notes
+function resolveAuthorizedRoom(socket, data) {
+  const joinedRoom = socket.data.roomId;
+  if (!joinedRoom) return null;
+  const requested = data?.roomId ? String(data.roomId).trim() : joinedRoom;
+  return requested === joinedRoom ? joinedRoom : null;
+}
+
+// Authenticate every Socket.IO handshake using shared JWT + accountState + tokenVersion verification
 io.use(async (socket, next) => {
   try {
     const rawAuth = socket.handshake.auth?.token || socket.handshake.headers?.authorization || '';
@@ -81,17 +86,13 @@ io.use(async (socket, next) => {
     if (!token) {
       return next(new Error('Authentication required for real-time consultation channel.'));
     }
-    const decoded = jwt.verify(token, JWT_SECRET);
-    const user = await User.findById(decoded.id).select('_id role name accountState');
-    if (!user || user.accountState === 'SUSPENDED') {
-      return next(new Error('Invalid or suspended user session.'));
-    }
+    const user = await verifyJwtAndLoadActiveUser(token);
     socket.data.verifiedUserId = user._id.toString();
     socket.data.verifiedRole = user.role;
     socket.data.verifiedName = user.name;
     return next();
-  } catch {
-    return next(new Error('Invalid or expired real-time session token.'));
+  } catch (err) {
+    return next(new Error(err.message || 'Invalid or expired real-time session token.'));
   }
 });
 
@@ -169,9 +170,13 @@ io.on('connection', (socket) => {
   });
 
   socket.on('room-chat-message', async (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
+    if (!targetRoom) {
+      socket.emit('room-error', { message: 'Join an authorized consultation room before sending messages.' });
+      return;
+    }
     const rawText = typeof data?.text === 'string' ? data.text.trim() : '';
-    if (!targetRoom || !rawText) return;
+    if (!rawText) return;
 
     const cleanText = rawText.slice(0, 1200);
     const senderRole = socket.data.verifiedRole || socket.data.role || 'PATIENT';
@@ -230,7 +235,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('room-chat-typing', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (!targetRoom) return;
     socket.to(targetRoom).emit('room-chat-typing', {
       senderId: socket.data.userId || socket.id,
@@ -240,33 +245,33 @@ io.on('connection', (socket) => {
   });
 
   socket.on('ready', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (targetRoom) socket.to(targetRoom).emit('ready', { socketId: socket.id });
   });
 
   socket.on('offer', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (targetRoom && data?.offer) {
       socket.to(targetRoom).emit('offer', { offer: data.offer, senderSocketId: socket.id });
     }
   });
 
   socket.on('answer', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (targetRoom && data?.answer) {
       socket.to(targetRoom).emit('answer', { answer: data.answer, senderSocketId: socket.id });
     }
   });
 
   socket.on('ice-candidate', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (targetRoom && data?.candidate) {
       socket.to(targetRoom).emit('ice-candidate', { candidate: data.candidate, senderSocketId: socket.id });
     }
   });
 
   socket.on('session-ended', (data) => {
-    const targetRoom = data?.roomId || socket.data.roomId;
+    const targetRoom = resolveAuthorizedRoom(socket, data);
     if (targetRoom) {
       activeRoomChats.delete(targetRoom);
       socket.to(targetRoom).emit('session-ended', { sessionId: data?.sessionId || null });

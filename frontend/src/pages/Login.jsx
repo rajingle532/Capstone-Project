@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import doctorImg from '../assets/doctor.webp';
 import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
+import api from '../api';
+import { Modal } from '../components/ui';
 
 const FEATURES = [
   {
@@ -54,6 +56,12 @@ const Login = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetStep, setResetStep] = useState('request'); // 'request' | 'confirm'
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
 
   const { login } = useContext(AuthContext);
   const toast = useToast();
@@ -576,13 +584,13 @@ const Login = () => {
 
                     <button
                       type="button"
-                      onClick={() =>
-                        toast.info(
-                          DEMO_MODE_ENABLED
-                            ? 'Use Dev quick login below to prefill local prototype credentials.'
-                            : 'Please contact your ByteMed administrator for credential assistance.'
-                        )
-                      }
+                      onClick={() => {
+                        setResetEmail(email.trim());
+                        setResetStep('request');
+                        setResetToken('');
+                        setResetNewPass('');
+                        setResetModalOpen(true);
+                      }}
                       className="min-h-[2.75rem] px-[0.25rem] inline-flex items-center text-[#6d28d9] hover:text-[#4c1d95] hover:underline font-semibold cursor-pointer rounded-[0.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6d28d9]"
                     >
                       Forgot password?
@@ -677,6 +685,133 @@ const Login = () => {
           </div>
         </footer>
       </div>
+
+      {resetModalOpen && (
+        <Modal
+          variant="light"
+          isOpen={true}
+          onClose={() => setResetModalOpen(false)}
+          title="Reset Your Password"
+          subtitle="Request a short-lived security token to set a new ByteMed password"
+        >
+          {resetStep === 'request' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResetBusy(true);
+                try {
+                  const { data } = await api.post('/auth/forgot-password', { email: resetEmail.trim() });
+                  toast.info(data?.message || 'Reset instructions issued.');
+                  if (data?.devResetToken) {
+                    setResetToken(data.devResetToken);
+                  }
+                  setResetStep('confirm');
+                } catch (err) {
+                  toast.error(err?.response?.data?.message || 'Unable to process reset request.');
+                } finally {
+                  setResetBusy(false);
+                }
+              }}
+              className="space-y-3 text-xs sm:text-sm text-slate-800"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Registered Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={resetEmail}
+                  onChange={(e) => setResetEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setResetModalOpen(false)}
+                  className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                >
+                  {resetBusy ? 'Sending...' : 'Request Reset Token'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setResetBusy(true);
+                try {
+                  const { data } = await api.post('/auth/reset-password', {
+                    token: resetToken,
+                    newPassword: resetNewPass,
+                  });
+                  toast.success(data?.message || 'Password reset successfully!');
+                  setEmail(resetEmail);
+                  setPassword('');
+                  setResetModalOpen(false);
+                } catch (err) {
+                  toast.error(err?.response?.data?.message || 'Invalid or expired reset token.');
+                } finally {
+                  setResetBusy(false);
+                }
+              }}
+              className="space-y-3 text-xs sm:text-sm text-slate-800"
+            >
+              {DEMO_MODE_ENABLED && resetToken && (
+                <div className="p-2.5 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#5B2BE0]">
+                  Local Dev Mode: Reset token pre-filled cleanly below.
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Reset Token</label>
+                <input
+                  type="text"
+                  required
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  placeholder="Paste reset token"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">New Password</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={resetNewPass}
+                  onChange={(e) => setResetNewPass(e.target.value)}
+                  placeholder="Min 6 characters"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setResetStep('request')}
+                  className="min-h-[38px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetBusy}
+                  className="min-h-[38px] px-4 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+                >
+                  {resetBusy ? 'Resetting...' : 'Set New Password'}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
     </div>
   );
 };

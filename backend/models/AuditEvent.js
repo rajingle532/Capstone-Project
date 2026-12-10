@@ -26,7 +26,11 @@ const AuditEventSchema = new mongoose.Schema({
       'LIVE_SESSION_COMPLETED',
       'REPUTATION_RECALCULATED',
       'MODERATION_ACTION_TAKEN',
-      'AI_SAFETY_FLAG_TRIGGERED'
+      'AI_SAFETY_FLAG_TRIGGERED',
+      'PASSWORD_CHANGED',
+      'SESSIONS_REVOKED',
+      'PASSWORD_RESET_REQUESTED',
+      'PASSWORD_RESET_COMPLETED'
     ]
   },
   targetType: { type: String },

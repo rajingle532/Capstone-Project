@@ -234,13 +234,23 @@ router.put('/:id/heartbeat', authenticateToken, async (req, res) => {
 /**
  * Check live session status for patient while waiting for doctor to accept
  */
-router.get('/session/:sessionId/status', async (req, res) => {
+router.get('/session/:sessionId/status', authenticateToken, async (req, res) => {
   try {
     const session = await LiveSession.findById(req.params.sessionId)
       .populate('doctorId', 'name specialty plusRank availability');
 
     if (!session) {
       return res.status(404).json({ message: 'Session not found' });
+    }
+
+    const callerId = req.user._id.toString();
+    const isParticipant =
+      req.user.role === 'ADMIN' ||
+      session.patientId?.toString() === callerId ||
+      session.doctorId?._id?.toString() === callerId ||
+      session.doctorId?.toString() === callerId;
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Unauthorized consultation status access.' });
     }
 
     // Check timeout per Doc 1 (Sec 10, 11) - 45s connection lease
@@ -269,10 +279,21 @@ router.get('/session/:sessionId/status', async (req, res) => {
 /**
  * Cancel session before acceptance (Patient cancels call)
  */
-router.post('/session/:sessionId/cancel', async (req, res) => {
+router.post('/session/:sessionId/cancel', authenticateToken, async (req, res) => {
   try {
     const session = await LiveSession.findById(req.params.sessionId);
-    if (session && ['RESERVED', 'CONNECTING'].includes(session.status)) {
+    if (!session) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
+    const callerId = req.user._id.toString();
+    const isParticipant =
+      req.user.role === 'ADMIN' ||
+      session.patientId?.toString() === callerId ||
+      session.doctorId?.toString() === callerId;
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Unauthorized consultation cancellation.' });
+    }
+    if (['RESERVED', 'CONNECTING'].includes(session.status)) {
       session.status = 'CANCELLED';
       session.endedAt = new Date();
       await session.save();
@@ -289,7 +310,13 @@ router.post('/session/:sessionId/cancel', async (req, res) => {
  */
 router.post('/:id/book', authenticateToken, async (req, res) => {
   try {
-    const patientId = req.body?.patientId || (req.user.role === 'PATIENT' ? req.user._id : null);
+    if (req.body?.patientId && req.user.role !== 'ADMIN' && String(req.body.patientId) !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Cannot book consultations on behalf of another user.' });
+    }
+    if (String(req.params.id) === req.user._id.toString()) {
+      return res.status(400).json({ message: 'Physicians cannot book a live consultation with themselves.' });
+    }
+    const patientId = req.user.role === 'ADMIN' && req.body?.patientId ? req.body.patientId : req.user._id;
 
     // Atomic compare-and-swap: only reserve if currently AVAILABLE
     const doctor = await User.findOneAndUpdate(
@@ -611,13 +638,19 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
  */
 router.get('/patient-records/:patientId', authenticateToken, async (req, res) => {
   try {
-    if (!isSelfOrAdmin(req, req.params.patientId) && req.user.role !== 'DOCTOR') {
+    const isSelfOrAdminCaller = isSelfOrAdmin(req, req.params.patientId);
+    const isVerifiedDoctor = req.user.role === 'DOCTOR' && req.user.status === 'VERIFIED';
+    if (!isSelfOrAdminCaller && !isVerifiedDoctor) {
       return res.status(403).json({ message: 'Unauthorized patient record access.' });
     }
-    const sessions = await LiveSession.find({ 
+    const filter = {
       patientId: req.params.patientId,
-      status: 'COMPLETED'
-    })
+      status: 'COMPLETED',
+    };
+    if (!isSelfOrAdminCaller && isVerifiedDoctor) {
+      filter.doctorId = req.user._id;
+    }
+    const sessions = await LiveSession.find(filter)
       .populate('doctorId', 'name specialty plusRank credentials averageAiScore')
       .sort({ endedAt: -1 });
 
