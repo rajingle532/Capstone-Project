@@ -9,6 +9,7 @@ const { createNotification } = require('../services/notificationService');
 const { recordContribution } = require('../services/reputationService');
 const { emitToRole, emitBroadcast } = require('../services/realtimeBus');
 const { optionalAuth, authenticateToken, requireRole } = require('../middleware/auth');
+const { persistMediaUrl } = require('../services/mediaStorage');
 
 const router = express.Router();
 
@@ -178,6 +179,14 @@ router.post('/', authenticateToken, async (req, res) => {
       currentMedications: Array.isArray(hp.currentMedications) ? hp.currentMedications : [],
     };
 
+    const storedImages = await Promise.all(
+      (Array.isArray(images) ? images : []).map(async (img) => ({
+        url: await persistMediaUrl(img?.url),
+        label: img?.label || 'Patient Clinical Upload',
+        aiObservation: img?.aiObservation || 'Image attached for physician visual triage',
+      }))
+    );
+
     const query = new Query({
       title: finalTitle,
       description: patientText,
@@ -193,11 +202,7 @@ router.post('/', authenticateToken, async (req, res) => {
           transcriptConfidence: voiceData.confidence || 0.94,
           isEditedByPatient: voiceData.isEdited || false
         } : { hasVoice: false },
-        images: images.map(img => ({
-          url: img.url,
-          label: img.label || 'Patient Clinical Upload',
-          aiObservation: img.aiObservation || 'Image attached for physician visual triage'
-        }))
+        images: storedImages
       },
       // Both legacy and modern AI contracts populated
       aiTriage: {

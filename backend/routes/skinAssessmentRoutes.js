@@ -1,6 +1,7 @@
 const express = require('express');
 const SkinAssessment = require('../models/SkinAssessment');
 const { authenticateToken } = require('../middleware/auth');
+const { persistMediaUrl } = require('../services/mediaStorage');
 
 const router = express.Router();
 
@@ -15,14 +16,19 @@ router.post('/', authenticateToken, async (req, res) => {
       return res.status(400).json({ message: 'Assessment id is required' });
     }
 
+    const [persistedImageUrl, persistedSaliencyUrl] = await Promise.all([
+      persistMediaUrl(payload.imageUrl),
+      persistMediaUrl(payload.saliencyMapUrl),
+    ]);
+
     const doc = await SkinAssessment.findOneAndUpdate(
       { patientId: req.user._id, assessmentId },
       {
         $set: {
           assessmentId,
           patientId: req.user._id,
-          imageUrl: payload.imageUrl || '',
-          saliencyMapUrl: payload.saliencyMapUrl || '',
+          imageUrl: persistedImageUrl,
+          saliencyMapUrl: persistedSaliencyUrl,
           imageName: payload.imageName || 'skin-check.jpg',
           patientInfo: payload.patientInfo || {},
           status: payload.status || 'Completed',

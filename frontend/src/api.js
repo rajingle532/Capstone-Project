@@ -1,7 +1,18 @@
 import axios from 'axios';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, '');
+
+export function resolveMediaUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  if (url.startsWith('/api/')) {
+    return API_ORIGIN ? `${API_ORIGIN}${url}` : url;
+  }
+  return url;
+}
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL: API_BASE_URL,
 });
 
 api.interceptors.request.use((config) => {

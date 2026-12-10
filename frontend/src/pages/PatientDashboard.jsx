@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
-import api from '../api';
+import api, { resolveMediaUrl } from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
 import { useNavigate, Link } from 'react-router-dom';
@@ -2001,7 +2001,7 @@ const PatientDashboard = () => {
                                   title="Click to enlarge photo"
                                 >
                                   <img
-                                    src={imgItem.url}
+                                    src={resolveMediaUrl(imgItem.url)}
                                     alt={imgItem.label || 'Diagnostic Photo'}
                                     className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
                                   />
@@ -2815,7 +2815,7 @@ const PatientDashboard = () => {
           <div className="space-y-4">
             <div className="rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center max-h-[65vh]">
               <img
-                src={previewImage.url}
+                src={resolveMediaUrl(previewImage.url)}
                 alt={previewImage.label || 'Diagnostic Photo'}
                 className="max-h-[65vh] w-auto object-contain"
               />

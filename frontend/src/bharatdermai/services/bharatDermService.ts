@@ -55,10 +55,24 @@ function buildRealMlAssessment(
   };
 
   saveAssessmentToHistory(realResult);
-  if (getAuthToken()) {
-    api.post('/skin-assessments', realResult).catch(() => {});
-  }
+  persistAssessmentRemote(realResult);
   return realResult;
+}
+
+function persistAssessmentRemote(assessment: AssessmentResult): void {
+  if (!getAuthToken()) return;
+  api
+    .post('/skin-assessments', assessment)
+    .then(({ data }) => {
+      if (data && (data.imageUrl || data.saliencyMapUrl)) {
+        saveAssessmentToHistory({
+          ...assessment,
+          imageUrl: data.imageUrl || assessment.imageUrl,
+          saliencyMapUrl: data.saliencyMapUrl || assessment.saliencyMapUrl,
+        });
+      }
+    })
+    .catch(() => {});
 }
 
 /**
@@ -272,10 +286,7 @@ export async function runDemoSkinAssessment({
   };
 
   saveAssessmentToHistory(result);
-  // Persist to MongoDB when authenticated (non-blocking if offline)
-  if (getAuthToken()) {
-    api.post('/skin-assessments', result).catch(() => {});
-  }
+  persistAssessmentRemote(result);
   return result;
 }
 

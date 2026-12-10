@@ -546,9 +546,28 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       Boolean(persistedMl) &&
       persistedMl.isDemoData === false &&
       persistedMl.modelName === 'Swin-CBM-ByteMed' &&
-      persistedMl.saliencyMapUrl === 'data:image/png;base64,iVBORw0KGgo=' &&
+      typeof persistedMl.saliencyMapUrl === 'string' &&
+      persistedMl.saliencyMapUrl.startsWith('/api/media/') &&
+      persistedMl.saliencyMapUrl.endsWith('.png') &&
       persistedMl.topConcepts?.length === 1,
-      'Patient skin assessment history returns real ML metadata, saliency map, and concepts cleanly'
+      'Patient skin assessment history stores lightweight /api/media/... URLs without raw Base64 DB bloat'
+    );
+
+    const mediaFetch = await new Promise((resolve, reject) => {
+      const url = new URL(persistedMl.saliencyMapUrl, BASE_URL);
+      const req = http.request(url, { method: 'GET' }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes: Buffer.concat(chunks).length }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert(
+      mediaFetch.status === 200 &&
+      String(mediaFetch.headers['content-type'] || '').startsWith('image/png') &&
+      mediaFetch.bytes > 0,
+      `Persisted media route serves stored PNG cleanly (${mediaFetch.bytes} bytes)`
     );
 
     // 12. Real-Time WebRTC Room Chat, JWT Handshake Guard & Rx History Persistence

@@ -15,6 +15,7 @@ const moderationRoutes = require('./routes/moderationRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const skinAssessmentRoutes = require('./routes/skinAssessmentRoutes');
 const aiChatRoutes = require('./routes/aiChatRoutes');
+const mediaRoutes = require('./routes/mediaRoutes');
 const { startReservationWorker } = require('./services/reservationWorker');
 const realtimeBus = require('./services/realtimeBus');
 const LiveSession = require('./models/LiveSession');
@@ -277,6 +278,7 @@ app.use('/api/moderation', moderationRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/skin-assessments', skinAssessmentRoutes);
 app.use('/api/ai', aiRateLimiter, aiChatRoutes);
+app.use('/api/media', mediaRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {

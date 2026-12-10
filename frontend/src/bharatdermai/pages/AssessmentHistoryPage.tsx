@@ -19,6 +19,7 @@ import {
 } from '../services/bharatDermService';
 import { useLanguage } from '../context/languageContextStore';
 import AssessmentResults from '../components/assessment/AssessmentResults';
+import { resolveMediaUrl } from '../../api';
 
 type FilterTab = 'All' | AssessmentStatus;
 
@@ -170,7 +171,7 @@ export const AssessmentHistoryPage: React.FC = () => {
                           <div className="w-10 h-10 rounded-lg bg-[#F8F9FE] border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
                             {item.imageUrl ? (
                               <img
-                                src={item.imageUrl}
+                                src={resolveMediaUrl(item.imageUrl)}
                                 alt={item.imageName}
                                 className="w-full h-full object-cover"
                               />

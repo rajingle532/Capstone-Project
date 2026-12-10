@@ -49,6 +49,9 @@ dist-ssr/
 build/
 *.local
 
+# Uploaded clinical media files (persisted on disk outside git)
+backend/uploads/
+
 # Logs
 logs
 *.log

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import api from '../../api';
+import api, { resolveMediaUrl } from '../../api';
 import { useToast } from '../../context/useToast';
 import {
   AlertTriangle,
@@ -475,7 +475,7 @@ const DoctorQueryCard = ({
                   className="group relative rounded-xl overflow-hidden border border-purple-200/80 bg-slate-50 text-left cursor-pointer hover:border-[#5B2BE0] transition"
                 >
                   <img
-                    src={img.url}
+                    src={resolveMediaUrl(img.url)}
                     alt={img.label || `Patient clinical photo ${idx + 1}`}
                     className="w-full h-24 object-cover group-hover:scale-105 transition-transform duration-200"
                   />
@@ -967,7 +967,7 @@ const DoctorQueryCard = ({
           <div className="space-y-3">
             <div className="rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center max-h-[65vh]">
               <img
-                src={lightboxImage.url}
+                src={resolveMediaUrl(lightboxImage.url)}
                 alt={lightboxImage.label || 'Diagnostic image'}
                 className="max-h-[65vh] w-auto object-contain"
               />

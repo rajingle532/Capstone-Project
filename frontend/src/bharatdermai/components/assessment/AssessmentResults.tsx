@@ -29,6 +29,7 @@ import SkinAbnormalityCard from './SkinAbnormalityCard';
 import EmergencySafetyAlert from '../common/EmergencySafetyAlert';
 import MedicalDisclaimer from '../common/MedicalDisclaimer';
 import ByteMedCopilotModal from '../../../components/ByteMedCopilotModal';
+import { resolveMediaUrl } from '../../../api';
 
 interface AssessmentResultsProps {
   assessment: AssessmentResult;
@@ -162,13 +163,13 @@ export const AssessmentResults: React.FC<AssessmentResultsProps> = ({
             {assessment.imageUrl ? (
               <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
                 <img
-                  src={assessment.imageUrl}
+                  src={resolveMediaUrl(assessment.imageUrl)}
                   alt="Evaluated skin condition"
                   className="max-h-52 w-auto h-auto max-w-full block rounded-lg"
                 />
                 {showHeatmap && assessment.saliencyMapUrl && (
                   <img
-                    src={assessment.saliencyMapUrl}
+                    src={resolveMediaUrl(assessment.saliencyMapUrl)}
                     alt="Swin-CBM spatial attention heatmap"
                     className="absolute inset-0 w-full h-full object-fill pointer-events-none rounded-lg mix-blend-screen sm:mix-blend-normal"
                   />

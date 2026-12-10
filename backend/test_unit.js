@@ -1,11 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { resolveJwtSecret } = require('./middleware/auth');
 const { securityHeaders, createRateLimiter } = require('./middleware/security');
 const { analyzeQuery, evaluateDoctorResponseSync } = require('./services/aiService');
 const { resolveRank, RANKS } = require('./services/reputationService');
 const { getLlmStatus } = require('./services/llmClient');
+const { persistMediaUrl, resolveSafeMediaPath } = require('./services/mediaStorage');
 
 test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
   const prevEnv = process.env.NODE_ENV;
@@ -150,5 +154,25 @@ test('getLlmStatus returns structured status & offline fallback cleanly when unc
     if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
     if (prevOpenai !== undefined) process.env.OPENAI_API_KEY = prevOpenai;
     if (prevGroq !== undefined) process.env.GROQ_API_KEY = prevGroq;
+  }
+});
+
+test('mediaStorage persists Base64 PNGs to disk URL and blocks path traversal', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bytemed-media-'));
+  try {
+    const sampleDataUri = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const savedUrl = await persistMediaUrl(sampleDataUri, tmpDir);
+    assert.ok(savedUrl.startsWith('/api/media/') && savedUrl.endsWith('.png'));
+
+    const filename = path.basename(savedUrl);
+    const resolved = resolveSafeMediaPath(filename, tmpDir);
+    assert.ok(resolved && resolved.contentType === 'image/png');
+    assert.equal(fs.existsSync(resolved.filePath), true);
+
+    assert.equal(await persistMediaUrl('https://cdn.example.com/lesion.jpg', tmpDir), 'https://cdn.example.com/lesion.jpg');
+    assert.equal(resolveSafeMediaPath('../../../etc/passwd', tmpDir), null);
+    assert.equal(resolveSafeMediaPath('bad_name.exe', tmpDir), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

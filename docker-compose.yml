@@ -52,6 +52,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:-bytemed_local_compose_dev_secret_change_me}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
       ALLOW_DEMO_FASTTRACK: ${ALLOW_DEMO_FASTTRACK:-false}
+      MEDIA_UPLOAD_DIR: /app/uploads
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3-flash-preview}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -62,6 +63,7 @@ services:
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
     volumes:
       - ./ml_service/benchmark_report.json:/ml_service/benchmark_report.json:ro
+      - bytemed_uploads:/app/uploads
 
   frontend:
     build:
@@ -79,3 +81,4 @@ services:
 
 volumes:
   bytemed_mongo_data:
+  bytemed_uploads:
