@@ -11,7 +11,11 @@ import {
 import api from '../../api';
 
 const HISTORY_STORAGE_KEY = 'bytemed_skin_assessments_v1';
-const ML_API_URL = import.meta.env.VITE_ML_API_URL || 'http://localhost:8000';
+const EXPLICIT_ML_URL = import.meta.env.VITE_ML_API_URL || '';
+const IS_LOCAL_HOST =
+  typeof window === 'undefined' ||
+  ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const ML_API_URL = EXPLICIT_ML_URL || (IS_LOCAL_HOST ? 'http://localhost:8000' : '');
 
 function getAuthToken(): string | null {
   try {
@@ -61,23 +65,25 @@ function buildRealMlAssessment(
  * Queries FastAPI PyTorch Swin-CBM microservice health directly, with Node backend proxy fallback.
  */
 export async function checkMlServiceHealth(): Promise<{ online: boolean; modelCheckpoint?: string; device?: string }> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1800);
-    const res = await fetch(`${ML_API_URL}/health`, { signal: controller.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.status === 'ONLINE') {
-        return {
-          online: true,
-          modelCheckpoint: data?.modelCheckpoint,
-          device: data?.device,
-        };
+  if (ML_API_URL) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const res = await fetch(`${ML_API_URL}/health`, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.status === 'ONLINE') {
+          return {
+            online: true,
+            modelCheckpoint: data?.modelCheckpoint,
+            device: data?.device,
+          };
+        }
       }
+    } catch {
+      // Fall through to Node backend ML health proxy
     }
-  } catch {
-    // Fall through to Node backend ML health proxy
   }
   try {
     const { data } = await api.get('/ai/ml-health', { timeout: 2500 });
@@ -140,24 +146,26 @@ export async function runDemoSkinAssessment({
   // Attempt real PyTorch Swin-CBM inference (direct FastAPI first, then Node backend proxy) unless Demo inconclusive forced
   if (demoMode !== 'inconclusive') {
     let mlData: any = null;
-    try {
-      const formData = new FormData();
-      formData.append('file', imageFile);
-      formData.append('patientInfo', JSON.stringify(patientInfo));
+    if (ML_API_URL) {
+      try {
+        const formData = new FormData();
+        formData.append('file', imageFile);
+        formData.append('patientInfo', JSON.stringify(patientInfo));
 
-      onStageChange?.(2);
-      const res = await fetch(`${ML_API_URL}/v1/derm/assess`, {
-        method: 'POST',
-        body: formData,
-        signal,
-      });
+        onStageChange?.(2);
+        const res = await fetch(`${ML_API_URL}/v1/derm/assess`, {
+          method: 'POST',
+          body: formData,
+          signal,
+        });
 
-      if (res.ok) {
-        mlData = await res.json();
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
+        if (res.ok) {
+          mlData = await res.json();
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw err;
+        }
       }
     }
 
