@@ -10,6 +10,86 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
+const METERED_CACHE_TTL_MS = 5 * 60 * 1000;
+let meteredCache = { url: '', expiresAt: 0, servers: null };
+
+function buildStaticIceConfig() {
+  const rawStun = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  const iceServers = rawStun.map((urls) => ({ urls }));
+
+  const turnUrls = (process.env.TURN_URL || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  if (turnUrls.length > 0) {
+    const turnEntry = {
+      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+    };
+    if (process.env.TURN_USERNAME?.trim()) {
+      turnEntry.username = process.env.TURN_USERNAME.trim();
+    }
+    if (process.env.TURN_CREDENTIAL?.trim()) {
+      turnEntry.credential = process.env.TURN_CREDENTIAL.trim();
+    }
+    iceServers.push(turnEntry);
+  }
+
+  return {
+    iceServers,
+    turnConfigured: turnUrls.length > 0,
+    relayMode: turnUrls.length > 0 ? 'static-turn' : 'stun-only',
+  };
+}
+
+async function resolveIceConfig() {
+  const baseline = buildStaticIceConfig();
+  const meteredUrl = (process.env.METERED_TURN_API_URL || '').trim();
+  if (!meteredUrl || baseline.turnConfigured) {
+    return baseline;
+  }
+
+  const now = Date.now();
+  if (meteredCache.servers && meteredCache.url === meteredUrl && now < meteredCache.expiresAt) {
+    return {
+      iceServers: meteredCache.servers,
+      turnConfigured: true,
+      relayMode: 'metered-dynamic-turn',
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const resp = await fetch(meteredUrl, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (resp.ok) {
+      const payload = await resp.json();
+      const dynamicServers = Array.isArray(payload) ? payload : payload?.iceServers;
+      if (Array.isArray(dynamicServers) && dynamicServers.length > 0) {
+        const merged = [...baseline.iceServers, ...dynamicServers];
+        meteredCache = { url: meteredUrl, expiresAt: now + METERED_CACHE_TTL_MS, servers: merged };
+        return {
+          iceServers: merged,
+          turnConfigured: true,
+          relayMode: 'metered-dynamic-turn',
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('[ByteMed TURN] Metered credential fetch failed, falling back to static ICE:', err.message);
+  }
+
+  return baseline;
+}
+
+router.resolveIceConfig = resolveIceConfig;
+
 function isSelfOrAdmin(req, targetId) {
   return req.user?.role === 'ADMIN' || req.user?._id?.toString() === String(targetId);
 }
@@ -41,38 +121,11 @@ router.get('/available', async (req, res) => {
 
 /**
  * Get WebRTC STUN/TURN ICE configuration for live video consultations
- * Authenticated users receive STUN relays + optional production TURN credentials from environment.
+ * Supports either dynamic short-lived Metered API credentials (METERED_TURN_API_URL) or static TURN env vars.
  */
-router.get('/ice-config', authenticateToken, (req, res) => {
-  const rawStun = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
-
-  const iceServers = rawStun.map((urls) => ({ urls }));
-
-  const turnUrls = (process.env.TURN_URL || '')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
-
-  if (turnUrls.length > 0) {
-    const turnEntry = {
-      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
-    };
-    if (process.env.TURN_USERNAME?.trim()) {
-      turnEntry.username = process.env.TURN_USERNAME.trim();
-    }
-    if (process.env.TURN_CREDENTIAL?.trim()) {
-      turnEntry.credential = process.env.TURN_CREDENTIAL.trim();
-    }
-    iceServers.push(turnEntry);
-  }
-
-  return res.json({
-    iceServers,
-    turnConfigured: turnUrls.length > 0,
-  });
+router.get('/ice-config', authenticateToken, async (req, res) => {
+  const config = await resolveIceConfig();
+  return res.json(config);
 });
 
 /**

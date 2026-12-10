@@ -53,6 +53,7 @@ const io = new Server(server, {
 realtimeBus.init(io);
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(securityHeaders);
 app.use(cors({ origin: corsOrigin }));
 app.use(express.json({ limit: '15mb' }));
@@ -103,30 +104,45 @@ io.on('connection', (socket) => {
 
   socket.on('join-room', async ({ roomId }) => {
     if (!roomId) return;
+    const cleanRoomId = String(roomId).trim();
     const userId = socket.data.verifiedUserId;
     const role = socket.data.verifiedRole;
     const userName = socket.data.verifiedName || 'Participant';
-    socket.data.roomId = roomId;
-    socket.data.userId = userId;
-    socket.data.userName = userName;
-    socket.data.role = role;
-    socket.join(roomId);
-    socket.to(roomId).emit('user-joined', { socketId: socket.id, userId, userName, role });
 
-    // Replay current session chat history for rejoining or late-joining peer
     try {
       const activeSession = await LiveSession.findOne({
-        doctorId: roomId,
-     
+        doctorId: cleanRoomId,
         status: { $in: ['RESERVED', 'CONNECTING', 'IN_SESSION'] }
       })
         .sort({ startedAt: -1 })
-        .select('_id chatMessages');
+        .select('_id doctorId patientId chatMessages');
+
+      const isAuthorized =
+        role === 'ADMIN' ||
+        userId === cleanRoomId ||
+        (activeSession?.patientId && activeSession.patientId.toString() === userId);
+
+      if (!isAuthorized) {
+        socket.emit('room-error', {
+          roomId: cleanRoomId,
+          message: 'Unauthorized: you do not have an active consultation booking in this room.'
+        });
+        return;
+      }
+
+      socket.data.roomId = cleanRoomId;
+      socket.data.userId = userId;
+      socket.data.userName = userName;
+      socket.data.role = role;
+      socket.join(cleanRoomId);
+      socket.to(cleanRoomId).emit('user-joined', { socketId: socket.id, userId, userName, role });
+
+      // Replay current session chat history for rejoining or late-joining peer
       const activeSessionId = activeSession?._id?.toString() || null;
 
-      let cached = activeRoomChats.get(roomId);
+      let cached = activeRoomChats.get(cleanRoomId);
       if (cached && activeSessionId && cached.sessionId && cached.sessionId !== activeSessionId) {
-        activeRoomChats.delete(roomId);
+        activeRoomChats.delete(cleanRoomId);
         cached = null;
       }
 
@@ -134,7 +150,7 @@ io.on('connection', (socket) => {
       if (!history && activeSession?.chatMessages?.length) {
         history = activeSession.chatMessages.map((m) => ({
           id: m._id?.toString() || `${new Date(m.sentAt).getTime()}`,
-          roomId,
+          roomId: cleanRoomId,
           senderId: m.senderId,
           senderName: m.senderName,
           senderRole: m.senderRole,
@@ -142,10 +158,10 @@ io.on('connection', (socket) => {
           messageType: m.messageType || 'TEXT',
           sentAt: m.sentAt
         }));
-        activeRoomChats.set(roomId, { sessionId: activeSessionId, messages: history });
+        activeRoomChats.set(cleanRoomId, { sessionId: activeSessionId, messages: history });
       }
       if (Array.isArray(history) && history.length > 0) {
-        socket.emit('room-chat-history', { roomId, messages: history });
+        socket.emit('room-chat-history', { roomId: cleanRoomId, messages: history });
       }
     } catch (err) {
       console.warn('[Socket room-chat-history error]:', err.message);

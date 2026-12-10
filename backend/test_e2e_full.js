@@ -622,6 +622,28 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     const docSock = await connectRoomSocket({ roomId: smithId }, smithToken);
     const patSock = await connectRoomSocket({ roomId: smithId }, aliceToken);
 
+    // 12-guard: Unauthorized third user (Bob) must be blocked by join-room room authorization
+    const unauthRoomBlocked = await new Promise((resolve) => {
+      const sock = socketIoClient(BASE_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        auth: { token: bobToken }
+      });
+      const t = setTimeout(() => {
+        sock.disconnect();
+        resolve(false);
+      }, 3000);
+      sock.once('room-error', (payload) => {
+        clearTimeout(t);
+        sock.disconnect();
+        resolve(Boolean(payload?.message));
+      });
+      sock.on('connect', () => {
+        sock.emit('join-room', { roomId: smithId });
+      });
+    });
+    assert(unauthRoomBlocked === true, 'Room Auth Guard: Unbooked user rejected from joining active consultation room');
+
     // Allow join-room callbacks to register on server
     await new Promise((r) => setTimeout(r, 150));
 

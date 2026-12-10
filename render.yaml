@@ -1,0 +1,62 @@
+services:
+  - type: web
+    name: bytemed-ml
+    runtime: docker
+    dockerfilePath: ./ml_service/Dockerfile
+    dockerContext: ./ml_service
+    plan: standard
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: BYTEMED_CPU_TTA
+        value: "false"
+      - key: CORS_ORIGIN
+        sync: false
+      - key: BYTEMED_CKPT_URL
+        value: https://github.com/rajingle532/Capstone-Project/releases/download/v1.0-weights/CBM_ByteMed_finetuned.pth
+    disk:
+      name: bytemed-ml-weights
+      mountPath: /app/weights
+      sizeGB: 2
+
+  - type: web
+    name: bytemed-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ML_API_URL
+        sync: false
+      - key: ALLOW_DEMO_FASTTRACK
+        value: "false"
+      - key: MEDIA_UPLOAD_DIR
+        value: /app/uploads
+      - key: STUN_URLS
+        value: stun:stun.l.google.com:19302,stun1.l.google.com:19302
+      - key: METERED_TURN_API_URL
+        sync: false
+      - key: TURN_URL
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+    disk:
+      name: bytemed-uploads
+      mountPath: /app/uploads
+      sizeGB: 5

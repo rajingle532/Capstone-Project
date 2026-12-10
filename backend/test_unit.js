@@ -10,6 +10,7 @@ const { analyzeQuery, evaluateDoctorResponseSync } = require('./services/aiServi
 const { resolveRank, RANKS } = require('./services/reputationService');
 const { getLlmStatus } = require('./services/llmClient');
 const { persistMediaUrl, resolveSafeMediaPath } = require('./services/mediaStorage');
+const doctorRoutes = require('./routes/doctorRoutes');
 
 test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
   const prevEnv = process.env.NODE_ENV;
@@ -174,5 +175,41 @@ test('mediaStorage persists Base64 PNGs to disk URL and blocks path traversal', 
     assert.equal(resolveSafeMediaPath('bad_name.exe', tmpDir), null);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('doctorRoutes resolveIceConfig supports stun-only and static TURN relay configs', async () => {
+  const prevTurnUrl = process.env.TURN_URL;
+  const prevTurnUser = process.env.TURN_USERNAME;
+  const prevTurnCred = process.env.TURN_CREDENTIAL;
+  const prevMetered = process.env.METERED_TURN_API_URL;
+  try {
+    delete process.env.TURN_URL;
+    delete process.env.TURN_USERNAME;
+    delete process.env.TURN_CREDENTIAL;
+    delete process.env.METERED_TURN_API_URL;
+
+    const stunOnly = await doctorRoutes.resolveIceConfig();
+    assert.equal(stunOnly.turnConfigured, false);
+    assert.equal(stunOnly.relayMode, 'stun-only');
+    assert.ok(stunOnly.iceServers.length >= 1);
+
+    process.env.TURN_URL = 'turn:relay.example.com:3478?transport=tcp,turns:relay.example.com:5349';
+    process.env.TURN_USERNAME = 'bytemed_user';
+    process.env.TURN_CREDENTIAL = 'bytemed_secret';
+    const staticTurn = await doctorRoutes.resolveIceConfig();
+    assert.equal(staticTurn.turnConfigured, true);
+    assert.equal(staticTurn.relayMode, 'static-turn');
+    const relayEntry = staticTurn.iceServers.find((s) => Array.isArray(s.urls));
+    assert.ok(relayEntry && relayEntry.username === 'bytemed_user' && relayEntry.credential === 'bytemed_secret');
+  } finally {
+    if (prevTurnUrl === undefined) delete process.env.TURN_URL;
+    else process.env.TURN_URL = prevTurnUrl;
+    if (prevTurnUser === undefined) delete process.env.TURN_USERNAME;
+    else process.env.TURN_USERNAME = prevTurnUser;
+    if (prevTurnCred === undefined) delete process.env.TURN_CREDENTIAL;
+    else process.env.TURN_CREDENTIAL = prevTurnCred;
+    if (prevMetered === undefined) delete process.env.METERED_TURN_API_URL;
+    else process.env.METERED_TURN_API_URL = prevMetered;
   }
 });

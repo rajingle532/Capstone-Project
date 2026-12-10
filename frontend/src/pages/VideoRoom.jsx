@@ -4,6 +4,7 @@ import { io } from 'socket.io-client';
 import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
 import api from '../api';
+import { resolveSocketUrl } from '../socket';
 import {
   PhoneOff,
   Mic,
@@ -38,12 +39,13 @@ const QUICK_RX_SNIPPETS = [
   'Seek urgent ER care if chest pain or breathing difficulty worsens'
 ];
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+const SOCKET_URL = resolveSocketUrl();
 const DEFAULT_ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
-  ]
+  ],
+  iceCandidatePoolSize: 4
 };
 
 const SPEECH_AUDIO_CONSTRAINTS = {
@@ -177,6 +179,7 @@ const VideoRoom = () => {
   const [remoteStreamActive, setRemoteStreamActive] = useState(false);
   const [remoteHasVideo, setRemoteHasVideo] = useState(false);
   const [mediaStatus, setMediaStatus] = useState('Initializing hardware...');
+  const [relayMode, setRelayMode] = useState('initializing'); // 'initializing' | 'static-turn' | 'metered-dynamic-turn' | 'stun-only'
 
   const userId = user?.id || user?._id;
   const userName = user?.name;
@@ -404,15 +407,43 @@ const VideoRoom = () => {
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === 'connected') {
           setPeerConnected(true);
-        } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
+        } else if (pc.connectionState === 'failed') {
+          setPeerConnected(false);
+          setRemoteStreamActive(false);
+          setRemoteHasVideo(false);
+          triggerIceRestart(socket, pc);
+        } else if (['disconnected', 'closed'].includes(pc.connectionState)) {
           setPeerConnected(false);
           setRemoteStreamActive(false);
           setRemoteHasVideo(false);
         }
       };
 
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === 'failed') {
+          triggerIceRestart(socket, pc);
+        }
+      };
+
       peerRef.current = pc;
       return pc;
+    };
+
+    let lastIceRestartAt = 0;
+    const triggerIceRestart = async (socket, pc) => {
+      const now = Date.now();
+      if (!pc || pc.signalingState === 'closed' || now - lastIceRestartAt < 4000) return;
+      lastIceRestartAt = now;
+      try {
+        if (typeof pc.restartIce === 'function') pc.restartIce();
+        const rawOffer = await pc.createOffer({ iceRestart: true });
+        const tunedOffer = { type: rawOffer.type, sdp: enhanceVoiceSdp(rawOffer.sdp) };
+        await pc.setLocalDescription(tunedOffer);
+        await tunePeerMediaSenders(pc);
+        socket.emit('offer', { roomId: id, offer: tunedOffer });
+      } catch {
+        // Ignore transient ICE restart contention while peer disconnects
+      }
     };
 
     const getUserMediaWithTimeout = (constraints, ms = 5000) =>
@@ -422,18 +453,26 @@ const VideoRoom = () => {
       ]);
 
     const initMediaAndSocket = async () => {
-      // Hydrate configurable STUN/TURN relay settings before opening RTCPeerConnection
-      api
-        .get('/doctors/ice-config', { timeout: 2500 })
-        .then(({ data }) => {
-          if (active && Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
-            iceConfigRef.current = { iceServers: data.iceServers };
-          }
-        })
-        .catch(() => {});
+      // Await STUN/TURN relay settings cleanly before opening RTCPeerConnection
+      try {
+        const { data } = await api.get('/doctors/ice-config', { timeout: 2500 });
+        if (active && Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+          iceConfigRef.current = { iceServers: data.iceServers, iceCandidatePoolSize: 4 };
+          setRelayMode(data?.relayMode || (data?.turnConfigured ? 'static-turn' : 'stun-only'));
+        }
+      } catch {
+        if (active) setRelayMode('stun-only');
+      }
 
       let stream = null;
-      if (navigator.mediaDevices?.getUserMedia) {
+      if (!window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+        if (active) {
+          setCamOn(false);
+          setMicOn(false);
+          setMediaStatus('HTTPS required for Camera/Mic on remote devices');
+          toast.warning('Camera/Mic require HTTPS on remote URLs. Deploy via HTTPS or use localhost.');
+        }
+      } else if (navigator.mediaDevices?.getUserMedia) {
         try {
           stream = await getUserMediaWithTimeout({
             video: HD_VIDEO_CONSTRAINTS,
@@ -476,7 +515,7 @@ const VideoRoom = () => {
         localVideoRef.current.play().catch(() => {});
       }
 
-      const socket = io(SOCKET_URL, {
+      const socket = io(SOCKET_URL === '/' ? undefined : SOCKET_URL, {
         transports: ['websocket', 'polling'],
         auth: {
           token: sessionStorage.getItem('token') || localStorage.getItem('token') || '',
@@ -558,6 +597,12 @@ const VideoRoom = () => {
           await peerRef.current.addIceCandidate(new RTCIceCandidate(candidate));
         } catch {
           // Ignore stale candidates
+        }
+      });
+
+      socket.on('room-error', (errPayload) => {
+        if (errPayload?.message) {
+          toast.error(errPayload.message);
         }
       });
 
@@ -958,9 +1003,29 @@ const VideoRoom = () => {
                 <span>{peerConnected ? 'WebRTC Peer Connected' : 'Waiting for Peer'}</span>
               </span>
             </div>
-            <div className="text-[11px] text-purple-200/80 flex items-center space-x-1.5 mt-0.5">
+            <div className="text-[11px] text-purple-200/80 flex items-center space-x-1.5 mt-0.5 flex-wrap gap-y-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
               <span>Encrypted Signaling • {mediaStatus}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                  relayMode.includes('turn')
+                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30'
+                    : 'bg-amber-500/15 text-amber-200 border-amber-400/30'
+                }`}
+                title={
+                  relayMode.includes('turn')
+                    ? 'TURN relay servers active for cross-network / mobile 4G/5G NAT traversal'
+                    : 'STUN-only direct peer mode (configure TURN keys in backend/.env for strict mobile/office firewalls)'
+                }
+              >
+                {relayMode === 'metered-dynamic-turn'
+                  ? 'TURN Relay Active'
+                  : relayMode === 'static-turn'
+                    ? 'TURN Relay Active'
+                    : relayMode === 'stun-only'
+                      ? 'STUN Direct'
+                      : 'ICE Setup...'}
+              </span>
             </div>
           </div>
         </div>
