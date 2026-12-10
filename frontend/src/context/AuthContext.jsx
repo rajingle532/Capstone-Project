@@ -124,15 +124,15 @@ export const AuthProvider = ({ children }) => {
   const login = useCallback(async (email, password, role) => {
     const payload = role ? { email, password, role } : { email, password };
     const { data } = await api.post('/auth/login', payload);
-    const serialized = JSON.stringify(data.user);
-    sessionStorage.setItem('token', data.token);
-    sessionStorage.setItem('user', serialized);
-    localStorage.setItem('token', data.token);
-    localStorage.setItem('user', serialized);
-    refreshSocketAuth();
-    setUser(data.user);
+    updateSessionToken(data.token, data.user);
     return data.user;
-  }, []);
+  }, [updateSessionToken]);
+
+  const loginWithGoogle = useCallback(async (credential, role, extra = {}) => {
+    const { data } = await api.post('/auth/google', { credential, role, ...extra });
+    updateSessionToken(data.token, data.user);
+    return data;
+  }, [updateSessionToken]);
 
   const register = useCallback(async (userData) => {
     const { data } = await api.post('/auth/register', userData);
@@ -140,8 +140,8 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const value = useMemo(
-    () => ({ user, setUser, updateUser, updateSessionToken, login, register, logout, loading }),
-    [user, updateUser, updateSessionToken, login, register, logout, loading]
+    () => ({ user, setUser, updateUser, updateSessionToken, login, loginWithGoogle, register, logout, loading }),
+    [user, updateUser, updateSessionToken, login, loginWithGoogle, register, logout, loading]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

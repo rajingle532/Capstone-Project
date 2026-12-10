@@ -11,6 +11,7 @@ const { resolveRank, RANKS } = require('./services/reputationService');
 const { getLlmStatus } = require('./services/llmClient');
 const { persistMediaUrl, resolveSafeMediaPath } = require('./services/mediaStorage');
 const doctorRoutes = require('./routes/doctorRoutes');
+const authRoutes = require('./routes/authRoutes');
 const { getEmailStatus, resolveFrontendBaseUrl } = require('./services/emailService');
 
 test('resolveJwtSecret enforces a non-default secret when NODE_ENV=production', () => {
@@ -283,4 +284,24 @@ test('emailService resolves disabled, smtp, and resend configurations cleanly', 
     if (prevFrontend === undefined) delete process.env.FRONTEND_URL;
     else process.env.FRONTEND_URL = prevFrontend;
   }
+});
+
+test('authRoutes handleGooglePayload rejects unverified Google email assertions', async () => {
+  await assert.rejects(
+    () =>
+      authRoutes.handleGooglePayload({
+        payload: { email: 'user@gmail.com', email_verified: false, sub: 'g-123' },
+        role: 'PATIENT',
+      }),
+    /could not be verified/i
+  );
+
+  await assert.rejects(
+    () =>
+      authRoutes.handleGooglePayload({
+        payload: { email: 'not-valid-email', email_verified: true, sub: 'g-123' },
+        role: 'PATIENT',
+      }),
+    /could not be verified/i
+  );
 });

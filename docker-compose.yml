@@ -70,6 +70,7 @@ services:
       EMAIL_FROM: ${EMAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     volumes:
       - ./ml_service/benchmark_report.json:/ml_service/benchmark_report.json:ro
       - bytemed_uploads:/app/uploads

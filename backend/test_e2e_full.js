@@ -940,6 +940,15 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
     const emailStatusRes = await request('GET', '/api/auth/email-status');
     assert(emailStatusRes.status === 200 && typeof emailStatusRes.data?.emailEnabled === 'boolean', 'Email status endpoint reports configuration health cleanly');
 
+    const oauthCfgRes = await request('GET', '/api/auth/oauth-config');
+    assert(oauthCfgRes.status === 200 && typeof oauthCfgRes.data?.googleEnabled === 'boolean', 'Google OAuth config endpoint responds cleanly');
+
+    const googleMissingCred = await request('POST', '/api/auth/google', {});
+    assert(googleMissingCred.status === 400, 'Google OAuth endpoint rejects missing credential cleanly (400)');
+
+    const googleUnconfiguredOrBad = await request('POST', '/api/auth/google', { credential: 'invalid.jwt.token' });
+    assert([401, 503].includes(googleUnconfiguredOrBad.status), `Google OAuth endpoint rejects invalid/unconfigured token safely (${googleUnconfiguredOrBad.status})`);
+
     const secEmail = `sec_test_${Date.now()}@bytemed.com`;
     const secReg = await request('POST', '/api/auth/register', {
       name: 'Security Test Patient',

@@ -15,7 +15,10 @@ const RANK_NAMES = [
 const UserSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
+  password: { type: String, default: null },
+  authProvider: { type: String, enum: ['LOCAL', 'GOOGLE', 'HYBRID'], default: 'LOCAL' },
+  googleId: { type: String, default: null, index: true },
+  avatarUrl: { type: String, default: '' },
   role: { type: String, enum: ['PATIENT', 'DOCTOR', 'ADMIN', 'MODERATOR'], default: 'PATIENT' },
   
   // Account state

@@ -9,7 +9,7 @@ import { Modal } from './ui';
  * Modal for rotating user password and revoking all active JWT sessions across devices.
  */
 const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
-  const { updateSessionToken, logout } = useContext(AuthContext);
+  const { user, updateSessionToken, logout } = useContext(AuthContext);
   const toast = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -69,6 +69,11 @@ const SecurityAccountModal = ({ onClose, onSignedOutAll }) => {
       subtitle="Rotate your credentials or immediately revoke access across all signed-in devices"
     >
       <div className="space-y-4 text-xs sm:text-sm text-slate-800">
+        {user?.authProvider === 'GOOGLE' && (
+          <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-[#5B2BE0]">
+            Signed in with Google ({user.email}). To add an email/password fallback login, use &ldquo;Forgot password?&rdquo; on the sign-in page.
+          </div>
+        )}
         <form onSubmit={handleChangePassword} className="space-y-3">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">Current Password</label>

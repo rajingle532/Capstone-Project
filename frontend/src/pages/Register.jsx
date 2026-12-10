@@ -3,6 +3,7 @@ import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 import {
   HeartPulse,
   Mail,
@@ -62,7 +63,7 @@ const Register = () => {
   const [devOtpNotice, setDevOtpNotice] = useState('');
   const fileInputRef = useRef(null);
 
-  const { register } = useContext(AuthContext);
+  const { register, loginWithGoogle } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -594,6 +595,39 @@ const Register = () => {
                 )}
               </button>
             </form>
+            )}
+            {!pendingVerifyEmail && (
+              <div className="pt-1">
+                <GoogleSignInButton
+                  mode="register"
+                  disabled={loading}
+                  onCredential={async (credential) => {
+                    setError('');
+                    setLoading(true);
+                    try {
+                      const credentialsString =
+                        role === 'DOCTOR' && licenseNumber.trim()
+                          ? `${specialty} - Lic #${licenseNumber}`
+                          : undefined;
+                      const res = await loginWithGoogle(credential, role, {
+                        specialty: role === 'DOCTOR' ? specialty : undefined,
+                        credentials: credentialsString,
+                      });
+                      toast.success(`Signed up with Google as ${res.user?.name || 'ByteMed user'}!`);
+                      navigate(res.user?.role === 'DOCTOR' ? '/doctor' : '/patient');
+                    } catch (err) {
+                      const msg = err?.response?.data?.message || 'Google Sign-Up failed.';
+                      setError(msg);
+                      toast.error(msg);
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  onUnconfiguredClick={() =>
+                    toast.info('Add GOOGLE_CLIENT_ID from Google Cloud Console in backend/.env to enable Google Sign-Up.')
+                  }
+                />
+              </div>
             )}
           </div>
         </div>

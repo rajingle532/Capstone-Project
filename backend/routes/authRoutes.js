@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const { logAudit } = require('../services/auditService');
 const { authenticateToken, JWT_SECRET } = require('../middleware/auth');
@@ -15,6 +16,47 @@ const router = express.Router();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_REGISTER_ROLES = new Set(['PATIENT', 'DOCTOR']);
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+let cachedGoogleClientId = '';
+let cachedGoogleClient = null;
+
+function getGoogleClientId() {
+  return (process.env.GOOGLE_CLIENT_ID || '').trim();
+}
+
+async function verifyGoogleIdToken(idToken) {
+  const clientId = getGoogleClientId();
+  if (!clientId) {
+    const err = new Error('Google Sign-In is not configured on the server yet.');
+    err.status = 503;
+    throw err;
+  }
+  if (!cachedGoogleClient || cachedGoogleClientId !== clientId) {
+    cachedGoogleClient = new OAuth2Client(clientId);
+    cachedGoogleClientId = clientId;
+  }
+  const ticket = await cachedGoogleClient.verifyIdToken({
+    idToken,
+    audience: clientId,
+  });
+  return ticket.getPayload();
+}
+
+function validateRoleTab(user, role) {
+  const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
+  if (
+    (requestedRole === 'PATIENT' || requestedRole === 'DOCTOR') &&
+    user.role !== 'ADMIN' &&
+    user.role !== 'MODERATOR' &&
+    user.role !== requestedRole
+  ) {
+    const expectedTab = user.role === 'DOCTOR' ? 'Doctor' : 'Patient';
+    return {
+      ok: false,
+      message: `This account is registered as a ${expectedTab}. Please switch to the ${expectedTab} tab to sign in.`,
+    };
+  }
+  return { ok: true };
+}
 
 function isEmailVerificationRequired() {
   return process.env.REQUIRE_EMAIL_VERIFICATION === 'true';
@@ -80,6 +122,8 @@ function serializeUser(user) {
     liveSessionsCount: user.liveSessionsCount,
     availability: user.availability,
     emailVerified: user.emailVerified !== false,
+    authProvider: user.authProvider || 'LOCAL',
+    avatarUrl: user.avatarUrl || '',
     healthProfile: {
       bloodGroup: hp.bloodGroup || '',
       allergies: Array.isArray(hp.allergies) ? hp.allergies : [],
@@ -199,6 +243,12 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
+    if (!user.password) {
+      return res.status(401).json({
+        message: 'This account uses Google Sign-In. Click "Continue with Google" or use "Forgot password?" to set a password.',
+      });
+    }
+
     // Try both raw and trimmed password
     let isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch && cleanPassword !== password) {
@@ -221,17 +271,9 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    const requestedRole = typeof role === 'string' ? role.trim().toUpperCase() : null;
-    if (
-      (requestedRole === 'PATIENT' || requestedRole === 'DOCTOR') &&
-      user.role !== 'ADMIN' &&
-      user.role !== 'MODERATOR' &&
-      user.role !== requestedRole
-    ) {
-      const expectedTab = user.role === 'DOCTOR' ? 'Doctor' : 'Patient';
-      return res.status(403).json({
-        message: `This account is registered as a ${expectedTab}. Please switch to the ${expectedTab} tab to sign in.`
-      });
+    const tabCheck = validateRoleTab(user, role);
+    if (!tabCheck.ok) {
+      return res.status(403).json({ message: tabCheck.message });
     }
 
     user.lastLoginAt = new Date();
@@ -269,6 +311,12 @@ router.post('/change-password', authenticateToken, async (req, res) => {
 
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ message: 'User not found.' });
+
+    if (!user.password) {
+      return res.status(400).json({
+        message: 'This Google-linked account does not have a local password yet. Use "Forgot password?" on sign-in to set one.',
+      });
+    }
 
     const matches = await bcrypt.compare(currentPassword, user.password);
     if (!matches) {
@@ -544,5 +592,112 @@ router.put('/health-profile', authenticateToken, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+router.get('/oauth-config', (req, res) => {
+  const clientId = getGoogleClientId();
+  return res.json({
+    googleEnabled: Boolean(clientId),
+    googleClientId: clientId || null,
+  });
+});
+
+async function handleGooglePayload({ payload, role, specialty, credentials }) {
+  const cleanEmail = typeof payload?.email === 'string' ? payload.email.trim().toLowerCase() : '';
+  const googleSub = typeof payload?.sub === 'string' ? payload.sub.trim() : '';
+  if (!EMAIL_REGEX.test(cleanEmail) || payload?.email_verified !== true || !googleSub) {
+    const err = new Error('Google account email could not be verified.');
+    err.status = 401;
+    throw err;
+  }
+
+  let user = await User.findOne({ $or: [{ googleId: googleSub }, { email: cleanEmail }] });
+  let isNewUser = false;
+
+  if (user) {
+    if (user.accountState === 'SUSPENDED' || user.accountState === 'DEACTIVATED') {
+      const err = new Error('This account has been suspended or deactivated by trust & safety moderators.');
+      err.status = 403;
+      throw err;
+    }
+    const tabCheck = validateRoleTab(user, role);
+    if (!tabCheck.ok) {
+      const err = new Error(tabCheck.message);
+      err.status = 403;
+      throw err;
+    }
+
+    user.googleId = user.googleId || googleSub;
+    user.emailVerified = true;
+    user.emailOtpHash = null;
+    user.emailOtpExpiresAt = null;
+    if (!user.avatarUrl && payload.picture) {
+      user.avatarUrl = String(payload.picture).slice(0, 500);
+    }
+    user.authProvider = user.password ? 'HYBRID' : 'GOOGLE';
+    user.lastLoginAt = new Date();
+    await user.save();
+  } else {
+    const requestedRole = typeof role === 'string' && role.trim() ? role.trim().toUpperCase() : 'PATIENT';
+    if (!PUBLIC_REGISTER_ROLES.has(requestedRole)) {
+      const err = new Error('Public Google registration is restricted to Patient and Doctor accounts.');
+      err.status = 403;
+      throw err;
+    }
+
+    const displayName = String(payload?.name || cleanEmail.split('@')[0] || 'ByteMed User').trim().slice(0, 100);
+    user = new User({
+      name: displayName.length >= 2 ? displayName : 'ByteMed User',
+      email: cleanEmail,
+      password: null,
+      authProvider: 'GOOGLE',
+      googleId: googleSub,
+      avatarUrl: payload?.picture ? String(payload.picture).slice(0, 500) : '',
+      role: requestedRole,
+      credentials: requestedRole === 'DOCTOR' ? (credentials || 'Google OAuth Onboarding — Pending License Review') : null,
+      specialty: requestedRole === 'DOCTOR' ? (specialty || 'General') : undefined,
+      status: requestedRole === 'DOCTOR' ? 'PENDING' : 'VERIFIED',
+      accountState: 'ACTIVE',
+      emailVerified: true,
+      totalReputationScore: requestedRole === 'DOCTOR' ? 100 : 0,
+      plusRank: 'Plus 1 (+)',
+      rankNumber: 1,
+      lastLoginAt: new Date(),
+    });
+    await user.save();
+    isNewUser = true;
+
+    await logAudit({
+      actorId: user._id,
+      actorRole: user.role,
+      action: 'USER_REGISTERED',
+      targetType: 'USER',
+      targetId: user._id,
+      details: { role: user.role, email: user.email, authProvider: 'GOOGLE' },
+    });
+  }
+
+  return {
+    token: issueAuthToken(user),
+    user: serializeUser(user),
+    isNewUser,
+  };
+}
+
+router.post('/google', async (req, res) => {
+  try {
+    const { credential, role, specialty, credentials } = req.body || {};
+    if (typeof credential !== 'string' || !credential.trim()) {
+      return res.status(400).json({ message: 'Google Sign-In credential token is required.' });
+    }
+    const payload = await verifyGoogleIdToken(credential.trim());
+    const authResult = await handleGooglePayload({ payload, role, specialty, credentials });
+    return res.json(authResult);
+  } catch (err) {
+    const status = err.status || (String(err.message || '').toLowerCase().includes('token') ? 401 : 500);
+    return res.status(status).json({ message: err.message || 'Google Sign-In failed.' });
+  }
+});
+
+router.handleGooglePayload = handleGooglePayload;
 
 module.exports = router;

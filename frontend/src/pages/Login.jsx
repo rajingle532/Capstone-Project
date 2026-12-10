@@ -24,6 +24,7 @@ import doctorImg from '../assets/doctor.webp';
 import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 import api from '../api';
 import { Modal } from '../components/ui';
+import GoogleSignInButton from '../components/GoogleSignInButton';
 
 const FEATURES = [
   {
@@ -70,9 +71,36 @@ const Login = () => {
   const [verifyOtpInput, setVerifyOtpInput] = useState('');
   const [verifyOtpBusy, setVerifyOtpBusy] = useState(false);
 
-  const { login } = useContext(AuthContext);
+  const { login, loginWithGoogle } = useContext(AuthContext);
   const toast = useToast();
   const navigate = useNavigate();
+
+  const navigateByRole = (loggedUser) => {
+    if (loggedUser.role === 'ADMIN' || loggedUser.role === 'MODERATOR') {
+      navigate('/admin');
+    } else if (loggedUser.role === 'DOCTOR') {
+      navigate('/doctor');
+    } else {
+      navigate('/patient');
+    }
+  };
+
+  const handleGoogleLogin = async (credential) => {
+    setError('');
+    setLoading(true);
+    try {
+      const res = await loginWithGoogle(credential, role);
+      const u = res.user;
+      toast.success(`Signed in with Google as ${u.role === 'DOCTOR' ? 'Dr. ' : ''}${u.name}!`);
+      navigateByRole(u);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Google Sign-In failed. Please try again.';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -87,14 +115,7 @@ const Login = () => {
     try {
       const user = await login(email.trim(), password.trim(), role);
       toast.success(`Welcome back, ${user.role === 'DOCTOR' ? 'Dr. ' : ''}${user.name}!`);
-
-      if (user.role === 'ADMIN' || user.role === 'MODERATOR') {
-        navigate('/admin');
-      } else if (user.role === 'DOCTOR') {
-        navigate('/doctor');
-      } else {
-        navigate('/patient');
-      }
+      navigateByRole(user);
     } catch (err) {
       const respData = err.response?.data;
       if (err.response?.status === 403 && respData?.requiresEmailVerification) {
@@ -628,6 +649,15 @@ const Login = () => {
                     )}
                   </button>
                 </form>
+
+                <GoogleSignInButton
+                  mode="signin"
+                  disabled={loading}
+                  onCredential={handleGoogleLogin}
+                  onUnconfiguredClick={() =>
+                    toast.info('Add GOOGLE_CLIENT_ID from Google Cloud Console in backend/.env to enable real Continue with Google sign-in.')
+                  }
+                />
 
                 {/* Centered Single Account Link Below Button (15px) */}
                 <div className="flex flex-wrap items-center justify-center text-[0.9375rem] text-slate-600 -my-[0.25rem]">
