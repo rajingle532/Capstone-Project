@@ -137,8 +137,8 @@ export const AssessmentPage: React.FC = () => {
                   {mlHealth.online
                     ? `Live ${mlHealth.modelCheckpoint || 'Swin-CBM'}${mlHealth.device ? ` (${mlHealth.device.toUpperCase()})` : ''}`
                     : lang === 'hi'
-                    ? 'डेमो / इंटरनेट मोड'
-                    : 'Internet / Demo fallback'}
+                    ? 'चिकित्सक समीक्षा मोड'
+                    : 'Physician Review Mode'}
                 </span>
               </span>
             </div>
@@ -277,19 +277,21 @@ export const AssessmentPage: React.FC = () => {
                   <span className={`w-2 h-2 rounded-full ${mlHealth.online ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                   {mlHealth.online
                     ? `Live AI Engine Ready (${mlHealth.modelCheckpoint || 'Swin-CBM'}${mlHealth.device ? ` • ${mlHealth.device.toUpperCase()}` : ''})`
-                    : 'Offline Demo Fallback Mode (Start ml_service for live PyTorch AI)'}
+                    : 'Local AI Engine Standby — Submit for Verified Physician Review'}
                 </span>
-                <select
-                  value={demoMode}
-                  onChange={(e) => setDemoMode(e.target.value as 'standard' | 'inconclusive')}
-                  aria-label="Select inference mode"
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-semibold text-slate-800 cursor-pointer"
-                >
-                  <option value="standard">
-                    {mlHealth.online ? 'Live Swin-CBM PyTorch Analysis' : 'Standard Demo Result'}
-                  </option>
-                  <option value="inconclusive">Simulate Unclear Image (&quot;Unable to assess reliably&quot;)</option>
-                </select>
+                {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && (
+                  <select
+                    value={demoMode}
+                    onChange={(e) => setDemoMode(e.target.value as 'standard' | 'inconclusive')}
+                    aria-label="Select inference mode"
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-semibold text-slate-800 cursor-pointer"
+                  >
+                    <option value="standard">
+                      {mlHealth.online ? 'Live Swin-CBM PyTorch Analysis' : 'Standard Demo Result'}
+                    </option>
+                    <option value="inconclusive">Simulate Unclear Image (&quot;Unable to assess reliably&quot;)</option>
+                  </select>
+                )}
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">

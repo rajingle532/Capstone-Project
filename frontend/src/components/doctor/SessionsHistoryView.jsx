@@ -73,7 +73,7 @@ const SessionsHistoryView = ({ sessions = [], loading, onRefresh }) => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-bold text-base text-slate-900">
-                      {session.patientId?.name || 'AV Self-Check / Demo Session'}
+                      {session.patientId?.name || 'Audio/Video Self-Check'}
                     </div>
                     <div className="text-xs text-slate-500 font-mono mt-0.5">
                       {new Date(session.startedAt).toLocaleString()}

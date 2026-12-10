@@ -282,18 +282,20 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
               <CameraCapture onCapture={validateAndLoad} disabled={!consentGiven} />
             </div>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleLoadDemoSample();
-              }}
-              className="text-xs font-semibold text-[#5B2BE0] hover:underline pt-1 cursor-pointer"
-            >
-              {lang === 'hi'
-                ? 'या डेमो नमूना त्वचा फोटो के साथ परीक्षण करें'
-                : 'Or try with a demo sample skin photo'}
-            </button>
+            {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleLoadDemoSample();
+                }}
+                className="text-xs font-semibold text-[#5B2BE0] hover:underline pt-1 cursor-pointer"
+              >
+                {lang === 'hi'
+                  ? 'या डेमो नमूना त्वचा फोटो के साथ परीक्षण करें'
+                  : 'Or try with a demo sample skin photo'}
+              </button>
+            )}
           </div>
         </div>
       ) : (

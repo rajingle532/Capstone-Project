@@ -2,8 +2,7 @@
  * Demo role-switcher credentials for local development and intentional showcase builds.
  * Vite removes this array from production bundles unless VITE_ENABLE_DEMO_MODE=true.
  */
-export const DEMO_MODE_ENABLED =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_MODE === 'true';
+export const DEMO_MODE_ENABLED = import.meta.env.VITE_ENABLE_DEMO_MODE === 'true';
 
 export const DEMO_ACCOUNTS = DEMO_MODE_ENABLED
   ? [

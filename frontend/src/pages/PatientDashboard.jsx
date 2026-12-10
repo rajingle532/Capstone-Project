@@ -178,7 +178,7 @@ const PatientDashboard = () => {
 
   // Filter & Search states
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [feedFilter, setFeedFilter] = useState('all'); // 'all' | 'my' | 'emergency' | 'answered'
+  const [feedFilter, setFeedFilter] = useState('my'); // 'my' | 'all' | 'emergency' | 'answered'
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'urgent' | 'answered'
 
@@ -241,7 +241,7 @@ const PatientDashboard = () => {
 
   const patientFirstName = useMemo(() => {
     const trimmed = rawUserName.trim();
-    if (!trimmed) return 'Alice';
+    if (!trimmed) return 'there';
     return trimmed.split(' ')[0];
   }, [rawUserName]);
 
@@ -1384,22 +1384,23 @@ const PatientDashboard = () => {
                             )}
                           </button>
 
-                          {[
-                            { id: 'cardio', label: 'Cardio Sample' },
-                            { id: 'derm', label: 'Derm Sample' },
-                            { id: 'neuro', label: 'Neuro Sample' }
-                          ].map((preset) => (
-                            <button
-                              key={preset.id}
-                              type="button"
-                              disabled={transcribingSample}
-                              onClick={() => handleVoicePreset(preset.id)}
-                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-purple-50/70 hover:bg-purple-100 text-[#5B2BE0] border border-purple-200/80 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                              title="Simulate clinical speech-to-text sample"
-                            >
-                              {preset.label}
-                            </button>
-                          ))}
+                          {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' &&
+                            [
+                              { id: 'cardio', label: 'Cardio Sample' },
+                              { id: 'derm', label: 'Derm Sample' },
+                              { id: 'neuro', label: 'Neuro Sample' }
+                            ].map((preset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                disabled={transcribingSample}
+                                onClick={() => handleVoicePreset(preset.id)}
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-purple-50/70 hover:bg-purple-100 text-[#5B2BE0] border border-purple-200/80 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                title="Simulate clinical speech-to-text sample"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
                         </div>
                       </div>
 
@@ -1776,17 +1777,6 @@ const PatientDashboard = () => {
                   <div className="flex items-center space-x-1.5 flex-wrap gap-y-1.5">
                     <button
                       type="button"
-                      onClick={() => setFeedFilter('all')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        feedFilter === 'all'
-                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      All Inquiries
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => setFeedFilter('my')}
                       className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         feedFilter === 'my'
@@ -1795,6 +1785,17 @@ const PatientDashboard = () => {
                       }`}
                     >
                       My Questions ({myInquiriesCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedFilter('all')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        feedFilter === 'all'
+                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Community Feed
                     </button>
                     <button
                       type="button"
@@ -1859,23 +1860,29 @@ const PatientDashboard = () => {
                   <div className="w-12 h-12 rounded-full bg-purple-50 text-[#5B2BE0] mx-auto flex items-center justify-center">
                     <MessageSquare className="w-6 h-6" />
                   </div>
-                  <h3 className="font-bold text-slate-900 text-base">No questions match</h3>
+                  <h3 className="font-bold text-slate-900 text-base">
+                    {feedFilter === 'my' && !searchQuery.trim() && selectedCategory === 'All'
+                      ? 'No personal inquiries yet'
+                      : 'No questions match'}
+                  </h3>
                   <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
                     {feedFilter === 'my'
-                      ? "You haven't asked any questions yet. Use the symptom form above to receive structured guidance from board-certified physicians."
-                      : 'No questions match your current filters. Clear search terms or select All Inquiries.'}
+                      ? "You haven't submitted any questions yet. Use the symptom form above to receive structured guidance from board-certified physicians."
+                      : 'No questions match your current filters. Clear search terms or reset filters.'}
                   </p>
-                  {(feedFilter !== 'all' || selectedCategory !== 'All' || searchQuery.trim()) && (
+                  {((feedFilter !== 'all' && queries.length > 0) ||
+                    selectedCategory !== 'All' ||
+                    searchQuery.trim()) && (
                     <button
                       type="button"
                       onClick={() => {
-                        setFeedFilter('all');
+                        setFeedFilter(queries.length > 0 && feedFilter === 'my' ? 'all' : 'my');
                         setSelectedCategory('All');
                         setSearchQuery('');
                       }}
                       className="min-h-[38px] px-4 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#5B2BE0] border border-purple-200 text-xs font-bold transition cursor-pointer"
                     >
-                      Reset filters
+                      {feedFilter === 'my' && queries.length > 0 ? 'Browse Community Feed' : 'Reset filters'}
                     </button>
                   )}
                 </div>

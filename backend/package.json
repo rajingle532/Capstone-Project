@@ -8,6 +8,7 @@
     "test:e2e": "node test_e2e_full.js",
     "dev": "node --watch server.js",
     "seed": "node seed.js",
+    "init:prod": "node init_realworld.js",
     "start": "node server.js"
   },
   "keywords": [

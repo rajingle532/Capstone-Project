@@ -11,31 +11,66 @@ function fetchGoogleClientId() {
   }
   if (!cachedOAuthConfigPromise) {
     cachedOAuthConfigPromise = api
-      .get('/auth/oauth-config', { timeout: 3000 })
+      .get('/auth/oauth-config', { timeout: 4000 })
       .then(({ data }) => (data?.googleEnabled && data?.googleClientId ? String(data.googleClientId) : ''))
       .catch(() => '');
   }
   return cachedOAuthConfigPromise;
 }
 
-function loadGoogleIdentityScript() {
+function loadGoogleIdentityScript(timeoutMs = 7000) {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if (window.google?.accounts?.id) return Promise.resolve(true);
+
   if (!googleScriptPromise) {
     googleScriptPromise = new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
+        resolve(ok);
+      };
+
       const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
-      if (existing) {
-        existing.addEventListener('load', () => resolve(Boolean(window.google?.accounts?.id)));
-        existing.addEventListener('error', () => resolve(false));
-        return;
+      const script = existing || document.createElement('script');
+      if (!existing) {
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
       }
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = () => resolve(Boolean(window.google?.accounts?.id));
-      script.onerror = () => resolve(false);
-      document.head.appendChild(script);
+
+      const handleLoad = () => {
+        if (window.google?.accounts?.id) {
+          done(true);
+          return;
+        }
+        // In rare cases GSI populates one microtask/tick after the script load event
+        setTimeout(() => done(Boolean(window.google?.accounts?.id)), 150);
+      };
+
+      const handleError = () => {
+        googleScriptPromise = null;
+        done(false);
+      };
+
+      script.addEventListener('load', handleLoad, { once: true });
+      script.addEventListener('error', handleError, { once: true });
+
+      const timerId = setTimeout(() => {
+        if (window.google?.accounts?.id) {
+          done(true);
+        } else {
+          googleScriptPromise = null;
+          done(false);
+        }
+      }, timeoutMs);
+
+      if (!existing) {
+        document.head.appendChild(script);
+      } else if (window.google?.accounts?.id) {
+        done(true);
+      }
     });
   }
   return googleScriptPromise;
@@ -44,9 +79,10 @@ function loadGoogleIdentityScript() {
 /**
  * Official Google Identity Services button ("Continue with Google") for real-world OAuth 2.0 Sign-In.
  */
-const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential, onUnconfiguredClick }) => {
+const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential }) => {
   const [clientId, setClientId] = useState(EXPLICIT_CLIENT_ID);
   const [gsiReady, setGsiReady] = useState(false);
+  const [gsiFailed, setGsiFailed] = useState(false);
   const containerRef = useRef(null);
   const onCredentialRef = useRef(onCredential);
 
@@ -57,22 +93,45 @@ const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential, o
   useEffect(() => {
     let active = true;
     fetchGoogleClientId().then((resolvedId) => {
-      if (!active || !resolvedId) return;
-      setClientId(resolvedId);
-      loadGoogleIdentityScript().then((loaded) => {
-        if (!active || !loaded || !containerRef.current || !window.google?.accounts?.id) return;
-        window.google.accounts.id.initialize({
-          client_id: resolvedId,
-          callback: (resp) => {
-            if (resp?.credential && onCredentialRef.current) {
-              onCredentialRef.current(resp.credential);
-            }
-          },
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
+      if (active && resolvedId) {
+        setClientId(resolvedId);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!clientId) return undefined;
+    let active = true;
+
+    loadGoogleIdentityScript().then((loaded) => {
+      if (!active) return;
+      if (!loaded || !containerRef.current || !window.google?.accounts?.id) {
+        setGsiFailed(true);
+        return;
+      }
+
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: (resp) => {
+          if (resp?.credential && onCredentialRef.current) {
+            onCredentialRef.current(resp.credential);
+          }
+        },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+
+      const renderSizedButton = () => {
+        if (!active || !containerRef.current || !window.google?.accounts?.id) return;
         containerRef.current.innerHTML = '';
-        const buttonWidth = Math.min(380, Math.max(240, containerRef.current.clientWidth || 320));
+        const measuredWidth =
+          containerRef.current.parentElement?.getBoundingClientRect().width ||
+          containerRef.current.clientWidth ||
+          340;
+        const buttonWidth = Math.min(400, Math.max(240, Math.floor(measuredWidth)));
         window.google.accounts.id.renderButton(containerRef.current, {
           theme: 'outline',
           size: 'large',
@@ -80,54 +139,53 @@ const GoogleSignInButton = ({ mode = 'signin', disabled = false, onCredential, o
           shape: 'rectangular',
           text: mode === 'register' ? 'signup_with' : 'continue_with',
           width: buttonWidth,
-          logo_alignment: 'left',
+          logo_alignment: 'center',
         });
+        setGsiFailed(false);
         setGsiReady(true);
-      });
+      };
+
+      requestAnimationFrame(renderSizedButton);
     });
 
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [clientId, mode]);
 
-  if (!clientId && !import.meta.env.DEV) {
+  if (!clientId || gsiFailed) {
     return null;
   }
 
   return (
     <div className="space-y-3">
-      <div className="relative flex items-center justify-center">
-        <div className="w-full border-t border-slate-200" />
-        <span className="bg-white px-3 text-xs font-medium text-slate-400">or</span>
+      <div className="flex items-center gap-3 my-1">
+        <div className="flex-1 h-px bg-slate-200" />
+        <span className="text-xs font-medium uppercase tracking-wider text-slate-400">or</span>
+        <div className="flex-1 h-px bg-slate-200" />
       </div>
 
-      {clientId ? (
+      <div
+        className={`relative w-full max-w-[400px] mx-auto transition-opacity ${
+          disabled ? 'opacity-50 pointer-events-none' : 'opacity-100'
+        }`}
+      >
         <div
-          className={`flex justify-center transition-opacity ${
-            disabled ? 'opacity-50 pointer-events-none' : 'opacity-100'
+          ref={containerRef}
+          className={`w-full min-h-[44px] flex items-center justify-center transition-opacity ${
+            gsiReady ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
-        >
-          <div ref={containerRef} className="min-h-[42px] flex items-center justify-center w-full" />
-          {!gsiReady && (
-            <span className="text-xs text-slate-400">Loading Google Sign-In...</span>
-          )}
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={onUnconfiguredClick}
-          className="w-full h-11 rounded-[0.75rem] border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition cursor-pointer shadow-2xs"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-            <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.105-2.96l-3.88-3.05c-1.08.72-2.47 1.15-4.225 1.15-3.24 0-5.99-2.19-6.97-5.14H1.03v3.14C3.04 21.14 7.19 24 12 24Z" />
-            <path fill="#FBBC05" d="M5.03 14c-.25-.72-.39-1.49-.39-2.29s.14-1.57.39-2.29V6.28H1.03A11.98 11.98 0 0 0 0 11.71c0 1.93.46 3.76 1.03 5.43l4-3.14Z" />
-            <path fill="#EA4335" d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.29 0 12 0 7.19 0 3.04 2.86 1.03 7.01l4 3.14c.98-2.95 3.73-5.4 6.97-5.4Z" />
-          </svg>
-          <span>Continue with Google (Add GOOGLE_CLIENT_ID to enable)</span>
-        </button>
-      )}
+        />
+        {!gsiReady && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 h-[44px] rounded-md border border-slate-200 bg-slate-50 animate-pulse flex items-center justify-center gap-2 text-xs font-medium text-slate-400"
+          >
+            <span className="w-3.5 h-3.5 rounded-full border-2 border-slate-300 border-t-slate-500 animate-spin" />
+            <span>Preparing Google Sign-In</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

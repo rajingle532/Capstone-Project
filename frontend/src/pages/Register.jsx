@@ -401,7 +401,7 @@ const Register = () => {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       required
-                      placeholder={role === 'DOCTOR' ? 'Dr. Sarah Connor' : 'Alice Johnson'}
+                      placeholder={role === 'DOCTOR' ? 'Dr. Rajesh Sharma' : 'Enter your full name'}
                       className="w-full h-11 pl-10 pr-3 rounded-xl border border-slate-200 bg-white text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:border-[#5B2BE0] focus:ring-2 focus:ring-purple-100"
                     />
                   </div>
