@@ -2,6 +2,8 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
+const MediaAsset = require('../models/MediaAsset');
 
 const ALLOWED_MIME_TYPES = {
   'image/jpeg': { ext: '.jpg', contentType: 'image/jpeg' },
@@ -60,6 +62,15 @@ async function persistMediaUrl(input, uploadDir = getUploadDir()) {
   await fsp.mkdir(uploadDir, { recursive: true });
   const filename = `${crypto.randomUUID()}${spec.ext}`;
   await fsp.writeFile(path.join(uploadDir, filename), buffer);
+
+  // Mirror uploaded images in MongoDB when connected so stateless free-tier deploys never lose media across restarts
+  if (mongoose.connection.readyState === 1) {
+    await MediaAsset.create({
+      filename,
+      contentType: spec.contentType,
+      data: buffer,
+    }).catch(() => {});
+  }
 
   return `/api/media/${filename}`;
 }
