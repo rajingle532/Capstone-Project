@@ -7,11 +7,24 @@ import urllib.request
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
+_IS_HF_SPACE = bool(os.environ.get("SPACE_ID"))
+if _IS_HF_SPACE:
+    # Force-disable Node SSR proxy so Gradio Server / Uvicorn cleanly owns port 7860 on HF Spaces
+    os.environ["GRADIO_SSR_MODE"] = "false"
+    try:
+        # Must be imported before torch on Hugging Face ZeroGPU Spaces
+        import spaces  # type: ignore
+    except Exception:
+        spaces = None
+else:
+    spaces = None
+
 import numpy as np
 from PIL import Image, ImageOps
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model_def import (
@@ -48,7 +61,20 @@ def _resolve_cors_origins() -> List[str]:
     ]
 
 
-app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+_USING_GRADIO_SERVER = False
+if _IS_HF_SPACE:
+    try:
+        from gradio import Server as _GradioServer
+
+        app = _GradioServer(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+        _USING_GRADIO_SERVER = True
+        print("[ByteMed ML] Initialized Gradio 6 Server mode for Hugging Face Spaces")
+    except Exception as hf_srv_exc:
+        print(f"[ByteMed ML] gradio.Server unavailable, falling back to FastAPI: {hf_srv_exc}")
+        app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+else:
+    app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_resolve_cors_origins(),
@@ -765,38 +791,54 @@ async def assess_skin_image(
     }
 
 
-if os.environ.get("SPACE_ID"):
-    try:
-        # Disable Gradio 5/6 Node SSR proxy so uvicorn owns port 7860 cleanly without Errno 98
-        os.environ["GRADIO_SSR_MODE"] = "false"
-        import gradio as gr
+@app.get("/", response_class=HTMLResponse)
+def root_status_page():
+    return """
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <title>ByteMed Swin-CBM Dermatology Inference API</title>
+        <style>
+          body { font-family: system-ui, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 20px; color: #0f172a; background: #f8fafc; }
+          .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05); }
+          .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #dcfce7; color: #166534; font-weight: 600; font-size: 12px; }
+          code { background: #f1f5f9; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="card">
+          <span class="badge">ByteMed Swin-CBM Online</span>
+          <h1>ByteMed Dermatology AI Inference API</h1>
+          <p>FastAPI + Swin-Tiny 96-Concept Bottleneck inference engine is active.</p>
+          <ul>
+            <li>Health Check: <a href="/health"><code>GET /health</code></a></li>
+            <li>Assessment API: <code>POST /v1/derm/assess</code></li>
+            <li>OpenAPI Docs: <a href="/docs"><code>GET /docs</code></a></li>
+          </ul>
+        </div>
+      </body>
+    </html>
+    """
 
-        def _hf_status_check():
-            try:
-                st = get_model_state()
-                return {
-                    "status": "ONLINE",
-                    "checkpoint": os.path.basename(st["checkpoint_path"]),
-                    "device": str(st["device"]),
-                    "mainClasses": len(st["main_classes"]),
-                    "concepts": len(st["concepts"]),
-                }
-            except Exception as exc:
-                return {"status": "ERROR", "error": str(exc)}
 
-        with gr.Blocks(title="ByteMed Swin-CBM Dermatology API") as _hf_demo:
-            gr.Markdown("## ByteMed Swin-CBM Dermatology Inference API\nFastAPI endpoints `/health` and `/v1/derm/assess` are active.")
-            _out = gr.JSON(label="Model Health")
-            _btn = gr.Button("Check Model Status")
-            _btn.click(fn=_hf_status_check, outputs=_out)
+if _IS_HF_SPACE and spaces is not None and os.environ.get("SPACES_ZERO_GPU", "").lower() in ("1", "true"):
+    @spaces.GPU(duration=60)
+    def _hf_zerogpu_ready() -> str:
+        return "zerogpu-ready"
 
-        app = gr.mount_gradio_app(app, _hf_demo, path="/")
-    except Exception as hf_exc:
-        print(f"[ByteMed ML] Gradio mount skipped: {hf_exc}")
+
+if _USING_GRADIO_SERVER:
+    @app.api(name="health_status")
+    def _gradio_health_api() -> Dict[str, Any]:
+        return health()
 
 
 if __name__ == "__main__":
-    import uvicorn
-    default_port = "7860" if os.environ.get("SPACE_ID") else "8000"
+    default_port = "7860" if _IS_HF_SPACE else "8000"
     target_port = int(os.environ.get("PORT", os.environ.get("ML_PORT", default_port)))
-    uvicorn.run(app, host="0.0.0.0", port=target_port)
+    if _USING_GRADIO_SERVER:
+        app.launch(server_name="0.0.0.0", server_port=target_port)
+    else:
+        import uvicorn
+        uvicorn.run(app, host="0.0.0.0", port=target_port)
