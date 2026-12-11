@@ -27,7 +27,6 @@ import { RankBadge, parseRankLevel, Button } from '../components/ui';
 import DoctorQueryCard from '../components/doctor/DoctorQueryCard';
 import ReputationModal from '../components/doctor/ReputationModal';
 import SessionsHistoryView from '../components/doctor/SessionsHistoryView';
-import { DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 
 const CATEGORIES = ['All', 'General', 'Cardiology', 'Dermatology', 'Neurology', 'Pediatrics', 'Orthopedics'];
 
@@ -70,10 +69,6 @@ const DoctorDashboard = () => {
 
   const availability = user?.availability || 'OFFLINE';
   const [toggling, setToggling] = useState(false);
-  const [onboardingSpecialty, setOnboardingSpecialty] = useState(user?.specialty || 'General');
-  const [onboardingLicense, setOnboardingLicense] = useState('');
-  const [savingOnboarding, setSavingOnboarding] = useState(false);
-  const [refreshingStatus, setRefreshingStatus] = useState(false);
 
   const [reputationData, setReputationData] = useState(null);
   const [reputationModalOpen, setReputationModalOpen] = useState(false);
@@ -224,7 +219,7 @@ const DoctorDashboard = () => {
     if (doctorStatus !== 'VERIFIED' || !doctorId || availability === 'OFFLINE') return;
 
     const sendHeartbeat = () => {
-      api.put(`/doctors/${doctorId}/heartbeat`).catch(() => {});
+      api.put(`/doctors/${doctorId}/heartbeat`).catch(() => { });
     };
 
     const pollIncomingCall = async () => {
@@ -466,6 +461,7 @@ const DoctorDashboard = () => {
         return false;
       }
 
+
       if (searchQuery.trim()) {
         const term = searchQuery.toLowerCase();
         const matches =
@@ -624,13 +620,12 @@ const DoctorDashboard = () => {
                   {user.name?.split(' ').map((n) => n[0]).join('').slice(0, 2)}
                 </div>
                 <span
-                  className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-[#281563] ${
-                    availability === 'AVAILABLE'
+                  className={`absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-[#281563] ${availability === 'AVAILABLE'
                       ? 'bg-emerald-400'
                       : availability === 'RESERVED'
-                      ? 'bg-amber-400'
-                      : 'bg-slate-400'
-                  }`}
+                        ? 'bg-amber-400'
+                        : 'bg-slate-400'
+                    }`}
                 />
               </div>
 
@@ -685,22 +680,20 @@ const DoctorDashboard = () => {
                   type="button"
                   disabled={toggling}
                   onClick={toggleAvailability}
-                  className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    availability === 'AVAILABLE'
+                  className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${availability === 'AVAILABLE'
                       ? 'bg-emerald-400 text-slate-950 shadow-sm'
                       : availability === 'RESERVED'
-                      ? 'bg-amber-300 text-slate-950'
-                      : 'bg-white/15 text-purple-100 hover:bg-white/25'
-                  }`}
+                        ? 'bg-amber-300 text-slate-950'
+                        : 'bg-white/15 text-purple-100 hover:bg-white/25'
+                    }`}
                 >
                   <span
-                    className={`w-2 h-2 rounded-full ${
-                      availability === 'AVAILABLE'
+                    className={`w-2 h-2 rounded-full ${availability === 'AVAILABLE'
                         ? 'bg-emerald-800'
                         : availability === 'RESERVED'
-                        ? 'bg-amber-800'
-                        : 'bg-purple-200'
-                    }`}
+                          ? 'bg-amber-800'
+                          : 'bg-purple-200'
+                      }`}
                   />
                   <span>{availability === 'AVAILABLE' ? 'Live (Available)' : availability}</span>
                 </button>
@@ -810,11 +803,10 @@ const DoctorDashboard = () => {
             <button
               type="button"
               onClick={() => setWorkspaceMode('triage')}
-              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
-                workspaceMode === 'triage'
+              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${workspaceMode === 'triage'
                   ? 'bg-[#5B2BE0] text-white shadow-xs'
                   : 'text-slate-600 hover:text-[#5B2BE0]'
-              }`}
+                }`}
             >
               <FileCheck className="w-4 h-4" />
               <span>Clinical Triage Feed ({queries.length})</span>
@@ -822,11 +814,10 @@ const DoctorDashboard = () => {
             <button
               type="button"
               onClick={() => setWorkspaceMode('sessions')}
-              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${
-                workspaceMode === 'sessions'
+              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition cursor-pointer ${workspaceMode === 'sessions'
                   ? 'bg-[#5B2BE0] text-white shadow-xs'
                   : 'text-slate-600 hover:text-[#5B2BE0]'
-              }`}
+                }`}
             >
               <Video className="w-4 h-4" />
               <span>Live Sessions &amp; Notes ({sessions.length})</span>
@@ -904,11 +895,10 @@ const DoctorDashboard = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('all')}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer ${
-                      activeTab === 'all'
+                    className={`px-3 py-1.5 rounded-xl font-semibold transition cursor-pointer ${activeTab === 'all'
                         ? 'bg-[#5B2BE0] text-white shadow-xs'
                         : 'text-slate-600 hover:bg-purple-50 hover:text-[#5B2BE0]'
-                    }`}
+                      }`}
                   >
                     All Inquiries ({queries.length})
                   </button>
@@ -916,11 +906,10 @@ const DoctorDashboard = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('urgent')}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-                      activeTab === 'urgent'
+                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${activeTab === 'urgent'
                         ? 'bg-rose-600 text-white shadow-xs'
                         : 'text-rose-700 bg-rose-50/70 hover:bg-rose-100 border border-rose-200'
-                    }`}
+                      }`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5" />
                     <span>Urgent Triage ({urgentCount})</span>
@@ -929,11 +918,10 @@ const DoctorDashboard = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('unanswered')}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-                      activeTab === 'unanswered'
+                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${activeTab === 'unanswered'
                         ? 'bg-amber-500 text-white shadow-xs'
                         : 'text-amber-800 bg-amber-50/80 hover:bg-amber-100 border border-amber-200'
-                    }`}
+                      }`}
                   >
                     <Clock className="w-3.5 h-3.5" />
                     <span>Needs Advice ({unansweredCount})</span>
@@ -942,11 +930,10 @@ const DoctorDashboard = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('followups')}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-                      activeTab === 'followups'
+                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${activeTab === 'followups'
                         ? 'bg-indigo-600 text-white shadow-xs'
                         : 'text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200'
-                    }`}
+                      }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Follow-Ups Waiting ({pendingFollowUpCount})</span>
@@ -955,11 +942,10 @@ const DoctorDashboard = () => {
                   <button
                     type="button"
                     onClick={() => setActiveTab('my-contributions')}
-                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${
-                      activeTab === 'my-contributions'
+                    className={`px-3 py-1.5 rounded-xl font-semibold transition flex items-center space-x-1.5 cursor-pointer ${activeTab === 'my-contributions'
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
-                    }`}
+                      }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>My Advice ({myAnsweredCount})</span>
@@ -1000,11 +986,10 @@ const DoctorDashboard = () => {
                       key={cat}
                       type="button"
                       onClick={() => setSelectedCategory(cat)}
-                      className={`px-3.5 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                        isSelected
+                      className={`px-3.5 py-1.5 rounded-xl font-semibold whitespace-nowrap transition-all cursor-pointer ${isSelected
                           ? 'bg-[#5B2BE0] text-white shadow-xs'
                           : 'bg-slate-100 text-slate-600 hover:text-[#5B2BE0] hover:bg-purple-50'
-                      }`}
+                        }`}
                     >
                       {cat}
                     </button>

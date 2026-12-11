@@ -716,7 +716,7 @@ const VideoRoom = () => {
         socketRef.current = null;
       }
     };
-  }, [id, userId, userRole, toast]);
+  }, [id, userId, userRole, toast, navigate]);
 
   const handleReconnectMedia = () => {
     if (!socketRef.current) return;

@@ -261,10 +261,6 @@ const PatientDashboard = () => {
   // Patient Health & Allergy Safety Profile modal state
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
 
-  const openSafetyModal = () => {
-    setSafetyModalOpen(true);
-  };
-
   const rawUserName = user?.name || '';
   const currentUserIdStr = user?.id ? user.id.toString() : '';
 
@@ -523,7 +519,17 @@ const PatientDashboard = () => {
               );
             }
           } catch (err) {
-            toast.error(err?.response?.data?.error || 'Could not transcribe voice recording.');
+            const errMsg = err?.response?.data?.error || '';
+            const hasBrowserSpeech = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+            if (hasBrowserSpeech) {
+              toast.info('Cloud STT unavailable — switching to free live browser dictation. Speak now!');
+              setTranscribingSample(false);
+              startBrowserSpeechFallback();
+              return;
+            }
+            toast.error(errMsg || 'Could not transcribe voice recording.');
+          } finally {
+            setTranscribingSample(false);
           }
         };
 

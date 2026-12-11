@@ -18,6 +18,7 @@ import {
   Stethoscope,
   AlertCircle,
   Check,
+  ChevronDown,
 } from 'lucide-react';
 import doctorImg from '../assets/doctor.webp';
 import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
