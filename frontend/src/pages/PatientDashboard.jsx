@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { AuthContext } from '../context/authContextStore';
 import { useToast } from '../context/useToast';
-import api from '../api';
+import api, { resolveMediaUrl } from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
 import { useNavigate, Link } from 'react-router-dom';
@@ -39,16 +39,15 @@ import {
   Sliders,
   Camera,
   BookOpen,
-  Flag,
   Loader2,
 } from 'lucide-react';
 import { CategoryBadge, Modal } from '../components/ui';
-import ReportModal from '../components/ReportModal';
 import ByteMedCopilotModal from '../components/ByteMedCopilotModal';
+import EmergencyBanner from '../components/patient/EmergencyBanner';
+import HealthSafetyModal from '../components/patient/HealthSafetyModal';
 
-import doctorFemaleImg from '../assets/doctor_female_transparent.png';
-import doctorMaleImg from '../assets/doctor.png';
-import doctorHeroImg from '../assets/doctor_hero.png';
+import doctorFemaleImg from '../assets/doctor_female_transparent.webp';
+import doctorMaleImg from '../assets/doctor.webp';
 
 const CATEGORIES = [
   'All',
@@ -108,68 +107,6 @@ const EMERGENCY_REGIONS = {
 };
 
 const ENABLE_AI_PHOTO_CHECK = import.meta.env.VITE_ENABLE_AI_PHOTO_CHECK !== 'false';
-
-function parseStructuredAdvice(text) {
-  if (!text) return { summary: '', steps: [], warning: '', note: '' };
-
-  const lines = text.split('\n');
-  let currentSection = 'summary';
-  let summaryLines = [];
-  const stepsLines = [];
-  const warningLines = [];
-  const noteLines = [];
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    if (/^(?:Recommended Steps|Next Steps|Plan of Care|Suggested Actions|What you should do):?/i.test(trimmed)) {
-      currentSection = 'steps';
-      continue;
-    }
-    if (/^(?:When to Seek In-Person Care|Immediate Action Required|When to Seek Immediate Care|🚨 CRITICAL EMERGENCY ADVICE|Red Flags|Emergency Warning):?/i.test(trimmed)) {
-      currentSection = 'warning';
-      continue;
-    }
-    if (/^(?:Note|Medical Disclaimer|Important Note|Follow-up):?/i.test(trimmed)) {
-      currentSection = 'note';
-      continue;
-    }
-
-    if (currentSection === 'steps') {
-      const cleanStep = trimmed.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '');
-      if (cleanStep) stepsLines.push(cleanStep);
-    } else if (currentSection === 'warning') {
-      const cleanWarn = trimmed.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '');
-      if (cleanWarn) warningLines.push(cleanWarn);
-    } else if (currentSection === 'note') {
-      noteLines.push(trimmed);
-    } else {
-      summaryLines.push(trimmed);
-    }
-  }
-
-  if (stepsLines.length === 0) {
-    const retainedSummary = [];
-    for (const l of summaryLines) {
-      if (/^[-*•]\s+/.test(l) || /^\d+[.)]\s+/.test(l)) {
-        stepsLines.push(l.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, ''));
-      } else {
-        retainedSummary.push(l);
-      }
-    }
-    if (stepsLines.length > 0) {
-      summaryLines = retainedSummary;
-    }
-  }
-
-  return {
-    summary: summaryLines.join(' '),
-    steps: stepsLines,
-    warning: warningLines.join(' '),
-    note: noteLines.join(' '),
-  };
-}
 
 function parseQueryDescription(rawText) {
   if (!rawText) return { meta: null, body: '' };
@@ -241,7 +178,7 @@ const PatientDashboard = () => {
 
   // Filter & Search states
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [feedFilter, setFeedFilter] = useState('all'); // 'all' | 'my' | 'emergency' | 'answered'
+  const [feedFilter, setFeedFilter] = useState('my'); // 'my' | 'all' | 'emergency' | 'answered'
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'urgent' | 'answered'
 
@@ -319,46 +256,11 @@ const PatientDashboard = () => {
   const [showVerifiedExplainer, setShowVerifiedExplainer] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
 
-  // Patient Health & Allergy Safety Profile modal states
+  // Patient Health & Allergy Safety Profile modal state
   const [safetyModalOpen, setSafetyModalOpen] = useState(false);
-  const [safetyBloodGroup, setSafetyBloodGroup] = useState('');
-  const [safetyAllergies, setSafetyAllergies] = useState('');
-  const [safetyConditions, setSafetyConditions] = useState('');
-  const [safetyMedications, setSafetyMedications] = useState('');
-  const [safetyEmergencyContact, setSafetyEmergencyContact] = useState('');
-  const [savingSafety, setSavingSafety] = useState(false);
 
   const openSafetyModal = () => {
-    const hp = user?.healthProfile || {};
-    setSafetyBloodGroup(hp.bloodGroup || '');
-    setSafetyAllergies(Array.isArray(hp.allergies) ? hp.allergies.join(', ') : '');
-    setSafetyConditions(Array.isArray(hp.chronicConditions) ? hp.chronicConditions.join(', ') : '');
-    setSafetyMedications(Array.isArray(hp.currentMedications) ? hp.currentMedications.join(', ') : '');
-    setSafetyEmergencyContact(hp.emergencyContact || '');
     setSafetyModalOpen(true);
-  };
-
-  const handleSaveSafetyProfile = async (e) => {
-    e.preventDefault();
-    setSavingSafety(true);
-    try {
-      const { data } = await api.put('/auth/health-profile', {
-        bloodGroup: safetyBloodGroup,
-        allergies: safetyAllergies,
-        chronicConditions: safetyConditions,
-        currentMedications: safetyMedications,
-        emergencyContact: safetyEmergencyContact,
-      });
-      if (data?.user?.healthProfile) {
-        updateUser({ healthProfile: data.user.healthProfile });
-      }
-      toast.success('Allergy & health safety profile saved cleanly!');
-      setSafetyModalOpen(false);
-    } catch (err) {
-      toast.error(err?.response?.data?.message || 'Unable to save health safety profile.');
-    } finally {
-      setSavingSafety(false);
-    }
   };
 
   const rawUserName = user?.name || '';
@@ -366,7 +268,7 @@ const PatientDashboard = () => {
 
   const patientFirstName = useMemo(() => {
     const trimmed = rawUserName.trim();
-    if (!trimmed) return 'Alice';
+    if (!trimmed) return 'there';
     return trimmed.split(' ')[0];
   }, [rawUserName]);
 
@@ -900,49 +802,13 @@ const PatientDashboard = () => {
 
   return (
     <div className="min-h-[100dvh] bg-[#F6F4FE] text-slate-800 flex flex-col font-sans selection:bg-purple-100 selection:text-[#5B2BE0]">
-      {/* =====================================================================
-          1. PERSISTENT DISMISSIBLE EMERGENCY BANNER
-         ===================================================================== */}
-      {effectiveBannerVisible && (
-        <aside
-          role="region"
-          aria-label="Medical Emergency Notice"
-          className="w-full bg-rose-50 border-b border-rose-200 text-rose-900 px-4 sm:px-6 lg:px-8 py-2.5 text-xs sm:text-sm font-medium z-50 transition-all duration-200"
-        >
-          <div className="max-w-[1780px] mx-auto flex items-center justify-between gap-3 flex-wrap sm:flex-nowrap">
-            <div className="flex items-center space-x-2.5 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
-              <p className="leading-snug">
-                <strong className="text-rose-950 font-bold">Medical Emergency Notice:</strong> If
-                you are experiencing chest pain, difficulty breathing, sudden severe bleeding, or
-                slurred speech, call your local emergency service immediately.
-              </p>
-            </div>
-
-            <div className="flex items-center space-x-2 shrink-0">
-              <a
-                href={`tel:${currentEmergencyInfo.number}`}
-                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
-                aria-label={`Call local emergency dispatch at ${currentEmergencyInfo.number}`}
-              >
-                <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Call {currentEmergencyInfo.number}</span>
-              </a>
-
-              {!isEmergencyTyping && (
-                <button
-                  type="button"
-                  onClick={handleDismissBanner}
-                  className="p-1.5 rounded-md text-rose-700 hover:text-rose-900 hover:bg-rose-100 transition cursor-pointer"
-                  aria-label="Dismiss emergency notice for this session"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          </div>
-        </aside>
-      )}
+      {/* 1. Persistent Dismissible Emergency Banner */}
+      <EmergencyBanner
+        visible={effectiveBannerVisible}
+        emergencyNumber={currentEmergencyInfo.number}
+        isEmergencyTyping={isEmergencyTyping}
+        onDismiss={handleDismissBanner}
+      />
 
       {/* 2. Top Navigation Bar */}
       <Navbar />
@@ -1612,7 +1478,7 @@ const PatientDashboard = () => {
                     <div className="p-5 rounded-2xl bg-[#F8F9FE] border border-purple-200/70 space-y-4">
                       <div className="flex items-start space-x-4">
                         <img
-                          src={doctorFemaleImg || doctorHeroImg}
+                          src={doctorFemaleImg}
                           alt={`Dr. ${activeDoctor.name}`}
                           className="w-16 h-16 rounded-2xl object-cover bg-purple-100 border border-purple-200 shrink-0"
                           onError={(e) => {
@@ -1779,6 +1645,17 @@ const PatientDashboard = () => {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setFeedFilter('all')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        feedFilter === 'all'
+                          ? 'bg-[#5B2BE0] text-white shadow-2xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Community Feed
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setFeedFilter('answered')}
                       className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${feedFilter === 'answered'
                         ? 'bg-[#5B2BE0] text-white shadow-2xs'
@@ -1837,23 +1714,29 @@ const PatientDashboard = () => {
                   <div className="w-12 h-12 rounded-full bg-purple-50 text-[#5B2BE0] mx-auto flex items-center justify-center">
                     <MessageSquare className="w-6 h-6" />
                   </div>
-                  <h3 className="font-bold text-slate-900 text-base">No questions match</h3>
+                  <h3 className="font-bold text-slate-900 text-base">
+                    {feedFilter === 'my' && !searchQuery.trim() && selectedCategory === 'All'
+                      ? 'No personal inquiries yet'
+                      : 'No questions match'}
+                  </h3>
                   <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
                     {feedFilter === 'my'
-                      ? "You haven't asked any questions yet. Use the symptom form above to receive structured guidance from board-certified physicians."
-                      : 'No questions match your current filters. Clear search terms or select All Inquiries.'}
+                      ? "You haven't submitted any questions yet. Use the symptom form above to receive structured guidance from board-certified physicians."
+                      : 'No questions match your current filters. Clear search terms or reset filters.'}
                   </p>
-                  {(feedFilter !== 'all' || selectedCategory !== 'All' || searchQuery.trim()) && (
+                  {((feedFilter !== 'all' && queries.length > 0) ||
+                    selectedCategory !== 'All' ||
+                    searchQuery.trim()) && (
                     <button
                       type="button"
                       onClick={() => {
-                        setFeedFilter('all');
+                        setFeedFilter(queries.length > 0 && feedFilter === 'my' ? 'all' : 'my');
                         setSelectedCategory('All');
                         setSearchQuery('');
                       }}
                       className="min-h-[38px] px-4 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-[#5B2BE0] border border-purple-200 text-xs font-bold transition cursor-pointer"
                     >
-                      Reset filters
+                      {feedFilter === 'my' && queries.length > 0 ? 'Browse Community Feed' : 'Reset filters'}
                     </button>
                   )}
                 </div>
@@ -1978,7 +1861,7 @@ const PatientDashboard = () => {
                                   title="Click to enlarge photo"
                                 >
                                   <img
-                                    src={imgItem.url}
+                                    src={resolveMediaUrl(imgItem.url)}
                                     alt={imgItem.label || 'Diagnostic Photo'}
                                     className="w-16 h-16 rounded-lg object-cover border border-slate-200 shrink-0"
                                   />
@@ -2185,7 +2068,7 @@ const PatientDashboard = () => {
                 <div className="space-y-3.5">
                   <div className="flex items-start space-x-3.5">
                     <img
-                      src={doctorFemaleImg || doctorHeroImg}
+                      src={doctorFemaleImg}
                       alt={`Dr. ${activeDoctor.name}`}
                       className="w-16 h-16 rounded-2xl object-cover bg-purple-100 border border-purple-200 shrink-0"
                       onError={(e) => {
@@ -2554,7 +2437,7 @@ const PatientDashboard = () => {
           <div className="space-y-4 text-slate-800 text-xs sm:text-sm">
             <div className="flex items-center space-x-4 p-4 rounded-xl bg-purple-50 border border-purple-200">
               <img
-                src={doctorFemaleImg || doctorHeroImg}
+                src={doctorFemaleImg}
                 alt={`Dr. ${selectedDoctorProfile.name}`}
                 className="w-16 h-16 rounded-2xl object-cover bg-white border border-purple-200"
               />
@@ -2717,98 +2600,11 @@ const PatientDashboard = () => {
       )}
 
       {safetyModalOpen && (
-        <Modal
-          variant="light"
-          isOpen={true}
+        <HealthSafetyModal
           onClose={() => setSafetyModalOpen(false)}
-          title="Health & Allergy Safety Profile"
-          subtitle="Auto-attached safely to your AI Copilot chats & doctor inquiries (even when posting anonymously)"
-        >
-          <form onSubmit={handleSaveSafetyProfile} className="space-y-3.5 text-slate-800 text-xs sm:text-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Blood Group</label>
-                <select
-                  value={safetyBloodGroup}
-                  onChange={(e) => setSafetyBloodGroup(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-                >
-                  <option value="">Not specified</option>
-                  {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
-                    <option key={bg} value={bg}>{bg}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Emergency Contact</label>
-                <input
-                  type="text"
-                  value={safetyEmergencyContact}
-                  onChange={(e) => setSafetyEmergencyContact(e.target.value)}
-                  placeholder="Name & phone (e.g., Sister +91-98xxx)"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-rose-800 mb-1">
-                Drug / Food Allergies (comma-separated)
-              </label>
-              <input
-                type="text"
-                value={safetyAllergies}
-                onChange={(e) => setSafetyAllergies(e.target.value)}
-                placeholder="e.g., Penicillin, Sulfa drugs, Ibuprofen, Peanuts"
-                className="w-full px-3 py-2 rounded-xl bg-rose-50/40 border border-rose-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Chronic Conditions (comma-separated)
-              </label>
-              <input
-                type="text"
-                value={safetyConditions}
-                onChange={(e) => setSafetyConditions(e.target.value)}
-                placeholder="e.g., Asthma, Type 2 Diabetes, Hypertension"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Current Medications (comma-separated)
-              </label>
-              <input
-                type="text"
-                value={safetyMedications}
-                onChange={(e) => setSafetyMedications(e.target.value)}
-                placeholder="e.g., Metformin 500mg, Cetirizine 10mg"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#5B2BE0]"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setSafetyModalOpen(false)}
-                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingSafety}
-                className="min-h-[40px] px-5 py-2 rounded-xl bg-[#5B2BE0] hover:bg-[#4C1D95] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
-              >
-                {savingSafety ? 'Saving...' : 'Save Safety Profile'}
-              </button>
-            </div>
-          </form>
-        </Modal>
+          healthProfile={user?.healthProfile}
+          onProfileUpdated={(hp) => updateUser({ healthProfile: hp })}
+        />
       )}
 
       {previewImage && (
@@ -2823,7 +2619,7 @@ const PatientDashboard = () => {
           <div className="space-y-4">
             <div className="rounded-2xl overflow-hidden bg-slate-100 border border-slate-200 flex items-center justify-center max-h-[65vh]">
               <img
-                src={previewImage.url}
+                src={resolveMediaUrl(previewImage.url)}
                 alt={previewImage.label || 'Diagnostic Photo'}
                 className="max-h-[65vh] w-auto object-contain"
               />

@@ -1,4 +1,10 @@
 const http = require('http');
+const crypto = require('crypto');
+const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
+require('dotenv').config();
+const User = require('./models/User');
+const { JWT_SECRET } = require('./middleware/auth');
 
 const BASE_URL = 'http://127.0.0.1:5000';
 
@@ -90,6 +96,38 @@ async function runEndToEndTests() {
     });
     assert(adminAuth.status === 200 && adminAuth.data?.token, 'Admin Sarah logged in successfully');
     const adminToken = adminAuth.data?.token;
+
+    // 2b. Security Hardening Checks: RBAC register guard, input validation & uniform 401
+    const privEscReg = await request('POST', '/api/auth/register', {
+      name: 'Attacker User',
+      email: 'attacker@example.com',
+      password: 'password123',
+      role: 'ADMIN'
+    });
+    assert(privEscReg.status === 403, 'Auth Guard: Public /register blocks self-assigning ADMIN role (403)');
+
+    const invalidReg = await request('POST', '/api/auth/register', {
+      name: 'A',
+      email: 'not-an-email',
+      password: '123'
+    });
+    assert(invalidReg.status === 400, 'Auth Guard: Public /register validates name, email format, and password length (400)');
+
+    const badPassLogin = await request('POST', '/api/auth/login', {
+      email: 'patient.alice@bytemed.com',
+      password: 'wrongpassword'
+    });
+    const unknownLogin = await request('POST', '/api/auth/login', {
+      email: 'nonexistent.user@bytemed.com',
+      password: 'wrongpassword'
+    });
+    assert(
+      badPassLogin.status === 401 &&
+      unknownLogin.status === 401 &&
+      !String(badPassLogin.data?.message || '').includes('password123') &&
+      !String(unknownLogin.data?.message || '').includes('User not found'),
+      'Auth Guard: /login returns uniform 401 without user enumeration or password hints'
+    );
 
     // 3. Clinical Queries & AI Triage
     console.log('\n3. Testing Clinical Queries & Deterministic AI Triage...');
@@ -333,7 +371,12 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       'Simulate Triage elevates cardiac red flags to CRITICAL_EMERGENCY'
     );
 
-    // 10b. Physician Follow-Up Reply
+    // 10b. Physician Follow-Up Reply & Ownership Guard
+    const unauthFollowUp = await request('POST', `/api/queries/${emQueryId}/follow-up`, {
+      question: 'Unauthorized follow-up probe from another patient'
+    }, bobToken);
+    assert(unauthFollowUp.status === 403, 'Ownership Guard: Non-owner patient rejected from posting follow-up question (403)');
+
     const emFollowUpId = followUp.data?.followUps?.[0]?._id;
     const followUpReply = await request('POST', `/api/queries/${emQueryId}/follow-up/${emFollowUpId}/reply`, {
       doctorId: smithId,
@@ -509,9 +552,28 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       Boolean(persistedMl) &&
       persistedMl.isDemoData === false &&
       persistedMl.modelName === 'Swin-CBM-ByteMed' &&
-      persistedMl.saliencyMapUrl === 'data:image/png;base64,iVBORw0KGgo=' &&
+      typeof persistedMl.saliencyMapUrl === 'string' &&
+      persistedMl.saliencyMapUrl.startsWith('/api/media/') &&
+      persistedMl.saliencyMapUrl.endsWith('.png') &&
       persistedMl.topConcepts?.length === 1,
-      'Patient skin assessment history returns real ML metadata, saliency map, and concepts cleanly'
+      'Patient skin assessment history stores lightweight /api/media/... URLs without raw Base64 DB bloat'
+    );
+
+    const mediaFetch = await new Promise((resolve, reject) => {
+      const url = new URL(persistedMl.saliencyMapUrl, BASE_URL);
+      const req = http.request(url, { method: 'GET' }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, bytes: Buffer.concat(chunks).length }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert(
+      mediaFetch.status === 200 &&
+      String(mediaFetch.headers['content-type'] || '').startsWith('image/png') &&
+      mediaFetch.bytes > 0,
+      `Persisted media route serves stored PNG cleanly (${mediaFetch.bytes} bytes)`
     );
 
     // 12. Real-Time WebRTC Room Chat, JWT Handshake Guard & Rx History Persistence
@@ -565,6 +627,50 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
 
     const docSock = await connectRoomSocket({ roomId: smithId }, smithToken);
     const patSock = await connectRoomSocket({ roomId: smithId }, aliceToken);
+
+    // 12-guard: Unauthorized third user (Bob) must be blocked by join-room room authorization
+    const unauthRoomBlocked = await new Promise((resolve) => {
+      const sock = socketIoClient(BASE_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        auth: { token: bobToken }
+      });
+      const t = setTimeout(() => {
+        sock.disconnect();
+        resolve(false);
+      }, 3000);
+      sock.once('room-error', (payload) => {
+        clearTimeout(t);
+        sock.disconnect();
+        resolve(Boolean(payload?.message));
+      });
+      sock.on('connect', () => {
+        sock.emit('join-room', { roomId: smithId });
+      });
+    });
+    assert(unauthRoomBlocked === true, 'Room Auth Guard: Unbooked user rejected from joining active consultation room');
+
+    // Also confirm direct room-chat-message injection without joining room is blocked
+    const forgedRoomChatBlocked = await new Promise((resolve) => {
+      const sock = socketIoClient(BASE_URL, {
+        transports: ['websocket'],
+        forceNew: true,
+        auth: { token: bobToken }
+      });
+      const t = setTimeout(() => {
+        sock.disconnect();
+        resolve(false);
+      }, 3000);
+      sock.once('room-error', (payload) => {
+        clearTimeout(t);
+        sock.disconnect();
+        resolve(Boolean(payload?.message));
+      });
+      sock.on('connect', () => {
+        sock.emit('room-chat-message', { roomId: smithId, text: 'Unauthorized message bypass probe' });
+      });
+    });
+    assert(forgedRoomChatBlocked === true, 'Room Signal Guard: Direct room-chat-message rejected unless joined via join-room');
 
     // Allow join-room callbacks to register on server
     await new Promise((r) => setTimeout(r, 150));
@@ -779,6 +885,226 @@ If plaques become painful, crack and bleed, or do not respond to 14 days of emol
       typeof authIce.data?.turnConfigured === 'boolean',
       `Authenticated participant retrieved WebRTC ICE config (${authIce.data?.iceServers?.length} servers, turnConfigured=${authIce.data?.turnConfigured})`
     );
+
+    // 16. Comprehensive Authentication Lifecycle & Strict Authorization Hardening
+    console.log('\n16. Testing Authentication Lifecycle, Verified-Doctor RBAC & Session Guards...');
+
+    // 16a. Pending doctor must NOT publish clinical advice, draft scribe notes, read patient records, or self-approve
+    const pendingAuth = await request('POST', '/api/auth/login', {
+      email: 'doctor.pending@bytemed.com',
+      password: 'password123'
+    });
+    assert(pendingAuth.status === 200 && pendingAuth.data?.token, 'Pending Dr. Connor logged in successfully');
+    const pendingToken = pendingAuth.data?.token;
+    const pendingDocId = pendingAuth.data?.user?.id;
+
+    const selfApproveBlocked = await request('PUT', `/api/doctors/${pendingDocId}/approve`, {}, pendingToken);
+    assert(selfApproveBlocked.status === 403, 'RBAC Guard: Pending doctor blocked from self-approving own license (403)');
+
+    const patOnboardBlocked = await request('PUT', '/api/doctors/me/onboarding', {
+      specialty: 'Cardiology',
+      licenseNumber: 'FAKE-001'
+    }, aliceToken);
+    assert(patOnboardBlocked.status === 403, 'RBAC Guard: Patient rejected from doctor credential onboarding endpoint (403)');
+
+    const docOnboardOk = await request('PUT', '/api/doctors/me/onboarding', {
+      specialty: 'Dermatology',
+      licenseNumber: 'MD-2026-8812'
+    }, pendingToken);
+    assert(
+      docOnboardOk.status === 200 && docOnboardOk.data?.doctor?.credentials?.includes('MD-2026-8812'),
+      'Pending doctor updated specialty and medical license cleanly via /me/onboarding'
+    );
+
+    const closeForeignQueryBlocked = await request('PUT', `/api/queries/${nonEmQueryId}/status`, {
+      status: 'CLOSED'
+    }, smithToken);
+    assert(closeForeignQueryBlocked.status === 403, 'Ownership Guard: Verified non-owner doctor cannot close patient inquiry (403)');
+
+    const pendingRespBlocked = await request('POST', '/api/responses', {
+      queryId: nonEmQueryId,
+      content: 'Unauthorized response from unverified doctor.'
+    }, pendingToken);
+    assert(pendingRespBlocked.status === 403, 'Verified-Doctor Guard: Pending doctor blocked from publishing clinical advice (403)');
+
+    const pendingDraftBlocked = await request('POST', '/api/ai/doctor-draft', {
+      queryId: hpQuery.data?._id
+    }, pendingToken);
+    assert(pendingDraftBlocked.status === 403, 'Verified-Doctor Guard: Pending doctor blocked from AI Scribe endpoint (403)');
+
+    const pendingRecordsBlocked = await request('GET', `/api/doctors/patient-records/${aliceId}`, null, pendingToken);
+    assert(pendingRecordsBlocked.status === 403, 'Verified-Doctor Guard: Pending doctor blocked from patient consultation records (403)');
+
+    // 16b. Unauthenticated voice STT blocked + anonymous patientId correlation filter blocked
+    const unauthStt = await request('POST', '/api/queries/transcribe-voice', { voiceSampleType: 'derm' });
+    assert(unauthStt.status === 401, 'Auth Guard: Unauthenticated caller blocked from voice STT quota endpoint (401)');
+
+    const anonProbeByBob = await request('GET', `/api/queries?patientId=${aliceId}`, null, bobToken);
+    const leakedAnon = Array.isArray(anonProbeByBob.data) && anonProbeByBob.data.some((q) => q.isAnonymous === true);
+    assert(anonProbeByBob.status === 200 && !leakedAnon, 'Privacy Guard: Filtering GET /queries?patientId excludes anonymous posts from other users');
+
+    // 16c. Booking anti-impersonation + LiveSession status/cancel ownership guards
+    const impersonateBook = await request('POST', `/api/doctors/${smithId}/book`, { patientId: aliceId }, bobToken);
+    assert(impersonateBook.status === 403, 'Ownership Guard: Booking under another patientId rejected with 403');
+
+    const ownBook = await request('POST', `/api/doctors/${smithId}/book`, {}, aliceToken);
+    const ownSessId = ownBook.data?.sessionId;
+    assert(ownBook.status === 200 && Boolean(ownSessId), 'Alice booked fresh consultation session cleanly');
+
+    const unauthSessStatus = await request('GET', `/api/doctors/session/${ownSessId}/status`);
+    assert(unauthSessStatus.status === 401, 'Auth Guard: Unauthenticated session status check rejected with 401');
+
+    const thirdPartySessStatus = await request('GET', `/api/doctors/session/${ownSessId}/status`, null, bobToken);
+    assert(thirdPartySessStatus.status === 403, 'Ownership Guard: Unrelated user blocked from session status (403)');
+
+    const unauthSessCancel = await request('POST', `/api/doctors/session/${ownSessId}/cancel`);
+    assert(unauthSessCancel.status === 401, 'Auth Guard: Unauthenticated session cancel rejected with 401');
+
+    const thirdPartySessCancel = await request('POST', `/api/doctors/session/${ownSessId}/cancel`, {}, bobToken);
+    assert(thirdPartySessCancel.status === 403, 'Ownership Guard: Unrelated user blocked from cancelling consultation (403)');
+
+    const ownerSessCancel = await request('POST', `/api/doctors/session/${ownSessId}/cancel`, {}, aliceToken);
+    assert(ownerSessCancel.status === 200 && ownerSessCancel.data?.cancelled === true, 'Owner patient cancelled booked consultation cleanly');
+
+    // 16d. Password rotation, JWT tokenVersion revocation, forgot/reset password & logout-all
+    const emailStatusRes = await request('GET', '/api/auth/email-status');
+    assert(emailStatusRes.status === 200 && typeof emailStatusRes.data?.emailEnabled === 'boolean', 'Email status endpoint reports configuration health cleanly');
+
+    const oauthCfgRes = await request('GET', '/api/auth/oauth-config');
+    assert(oauthCfgRes.status === 200 && typeof oauthCfgRes.data?.googleEnabled === 'boolean', 'Google OAuth config endpoint responds cleanly');
+
+    const googleMissingCred = await request('POST', '/api/auth/google', {});
+    assert(googleMissingCred.status === 400, 'Google OAuth endpoint rejects missing credential cleanly (400)');
+
+    const googleUnconfiguredOrBad = await request('POST', '/api/auth/google', { credential: 'invalid.jwt.token' });
+    assert([401, 503].includes(googleUnconfiguredOrBad.status), `Google OAuth endpoint rejects invalid/unconfigured token safely (${googleUnconfiguredOrBad.status})`);
+
+    const secEmail = `sec_test_${Date.now()}@test.invalid`;
+    const secReg = await request('POST', '/api/auth/register', {
+      name: 'Security Test Patient',
+      email: secEmail,
+      password: 'initialPass123',
+      role: 'PATIENT'
+    });
+    assert(
+      secReg.status === 201 && !secReg.data?.devResetToken && (process.env.RETURN_DEV_RESET_TOKEN === 'true' || !secReg.data?.devEmailOtp),
+      'Disposable security test patient registered cleanly without leaking secret OTPs'
+    );
+
+    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/bytemed');
+
+    if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true') {
+      const unverifiedLogin = await request('POST', '/api/auth/login', { email: secEmail, password: 'initialPass123' });
+      assert(unverifiedLogin.status === 403 && unverifiedLogin.data?.requiresEmailVerification === true, 'Auth Guard: Unverified account blocked before 6-digit email OTP confirmation (403)');
+    }
+
+    const badOtpVerify = await request('POST', '/api/auth/verify-email', { email: secEmail, otp: '000000' });
+    assert(badOtpVerify.status === 400, 'Email OTP Guard: Invalid 6-digit OTP rejected cleanly (400)');
+
+    const knownVerifyOtp = '654321';
+    await User.updateOne(
+      { email: secEmail },
+      {
+        $set: {
+          emailOtpHash: crypto.createHash('sha256').update(knownVerifyOtp).digest('hex'),
+          emailOtpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+          emailOtpAttempts: 0
+        }
+      }
+    );
+    const verifyOtpOk = await request('POST', '/api/auth/verify-email', { email: secEmail, otp: knownVerifyOtp });
+    assert(
+      verifyOtpOk.status === 200 && verifyOtpOk.data?.emailVerified === true && Boolean(verifyOtpOk.data?.token),
+      'Email verification OTP verified account cleanly and issued immediate session JWT'
+    );
+
+    const secLogin1 = await request('POST', '/api/auth/login', { email: secEmail, password: 'initialPass123' });
+    const oldJwt = secLogin1.data?.token;
+    assert(secLogin1.status === 200 && Boolean(oldJwt) && secLogin1.data?.user?.hasPassword === true, 'Security test patient signed in with initial password');
+
+    const changePwRes = await request('POST', '/api/auth/change-password', {
+      currentPassword: 'initialPass123',
+      newPassword: 'rotatedPass456'
+    }, oldJwt);
+    const rotatedJwt = changePwRes.data?.token;
+    assert(changePwRes.status === 200 && Boolean(rotatedJwt), 'Password changed and rotated JWT issued cleanly');
+
+    const oldJwtMe = await request('GET', '/api/auth/me', null, oldJwt);
+    const rotatedJwtMe = await request('GET', '/api/auth/me', null, rotatedJwt);
+    assert(oldJwtMe.status === 401 && rotatedJwtMe.status === 200, 'Token Revocation: Prior JWT invalidated (401) while rotated JWT succeeds (200)');
+
+    const forgotRes = await request('POST', '/api/auth/forgot-password', { email: secEmail });
+    assert(
+      forgotRes.status === 200 && (process.env.RETURN_DEV_RESET_TOKEN === 'true' || !forgotRes.data?.devResetToken),
+      'Forgot-password processed safely without leaking reset tokens in response'
+    );
+
+    const knownResetOtp = '889977';
+    await User.updateOne(
+      { email: secEmail },
+      {
+        $set: {
+          resetPasswordCodeHash: crypto.createHash('sha256').update(knownResetOtp).digest('hex'),
+          resetPasswordExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+          resetPasswordAttempts: 0
+        }
+      }
+    );
+    const resetRes = await request('POST', '/api/auth/reset-password', {
+      email: secEmail,
+      otp: knownResetOtp,
+      newPassword: 'resetFinal789'
+    });
+    assert(resetRes.status === 200, 'Password reset via 6-digit email OTP completed cleanly');
+
+    const revokedAfterReset = await request('GET', '/api/auth/me', null, rotatedJwt);
+    const loginAfterReset = await request('POST', '/api/auth/login', { email: secEmail, password: 'resetFinal789' });
+    assert(
+      revokedAfterReset.status === 401 && loginAfterReset.status === 200 && Boolean(loginAfterReset.data?.token),
+      'Reset revoked previous tokens (401) and accepts newly reset password (200)'
+    );
+
+    // Hybrid Auth Check: Google-only user adding password without currentPassword
+    const googleHybridEmail = `google_hybrid_${Date.now()}@test.invalid`;
+    const gUser = await User.create({
+      name: 'Google Hybrid Tester',
+      email: googleHybridEmail,
+      password: null,
+      authProvider: 'GOOGLE',
+      googleId: `g-${Date.now()}`,
+      role: 'PATIENT',
+      status: 'VERIFIED',
+      accountState: 'ACTIVE',
+      emailVerified: true
+    });
+    const googleOnlyLoginBlock = await request('POST', '/api/auth/login', {
+      email: googleHybridEmail,
+      password: 'anyPassword123'
+    });
+    assert(
+      googleOnlyLoginBlock.status === 401 && googleOnlyLoginBlock.data?.code === 'GOOGLE_ONLY_ACCOUNT',
+      'Google-only login with password returns GOOGLE_ONLY_ACCOUNT hint cleanly (401)'
+    );
+    const gJwt = jwt.sign({ id: gUser._id, role: 'PATIENT', status: 'VERIFIED', tv: 0 }, JWT_SECRET, { expiresIn: '1h' });
+    const gSetPassRes = await request('POST', '/api/auth/change-password', { newPassword: 'hybridPassword123' }, gJwt);
+    assert(
+      gSetPassRes.status === 200 && gSetPassRes.data?.user?.authProvider === 'HYBRID' && gSetPassRes.data?.user?.hasPassword === true,
+      'Google user created local password cleanly and upgraded account to HYBRID'
+    );
+    const gHybridEmailLogin = await request('POST', '/api/auth/login', {
+      email: googleHybridEmail,
+      password: 'hybridPassword123'
+    });
+    assert(gHybridEmailLogin.status === 200 && Boolean(gHybridEmailLogin.data?.token), 'Hybrid Google user logged in seamlessly via Email + Password');
+
+    const logoutAllRes = await request('POST', '/api/auth/logout-all', {}, loginAfterReset.data.token);
+    const meAfterLogoutAll = await request('GET', '/api/auth/me', null, loginAfterReset.data.token);
+    assert(
+      logoutAllRes.status === 200 && meAfterLogoutAll.status === 401,
+      'Logout-all immediately revokes active JWT across devices (401)'
+    );
+
+    await mongoose.disconnect();
 
     console.log('\n=====================================================');
     console.log(`  Tests Completed: ${passed} PASSED, ${failed} FAILED  `);

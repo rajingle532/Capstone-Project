@@ -68,7 +68,9 @@ ByteMed is a collaborative telehealth and physician response platform designed t
 docker compose up -d --build
 docker compose exec backend npm run seed
 ```
-Optional WebRTC TURN relay credentials (`TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`) and LLM keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`) can be passed cleanly via host `.env` or environment variables (see `backend/.env.example`).
+Optional WebRTC TURN relay credentials (`METERED_TURN_API_URL` or `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`) and LLM keys (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`) can be passed cleanly via host `.env` or environment variables (see `backend/.env.example`).
+
+For step-by-step **HTTPS + Cross-Network WebRTC TURN** deployment (`Render + Vercel`, `Caddy HTTPS + Coturn VPS`, or two-phone HTTPS testing), see [DEPLOYMENT.md](./DEPLOYMENT.md).
 
 ### Manual Installation & Launch
 

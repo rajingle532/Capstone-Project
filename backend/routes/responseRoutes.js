@@ -10,7 +10,7 @@ const { recordContribution, recomputeDoctorReputation } = require('../services/r
 const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
 const { emitBroadcast, emitToRole } = require('../services/realtimeBus');
-const { optionalAuth, authenticateToken, requireRole } = require('../middleware/auth');
+const { optionalAuth, authenticateToken, requireRole, requireVerifiedDoctor } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -105,7 +105,7 @@ async function handleSafetyAutoModeration({ response, query, doctor, aiEvaluatio
  * Doctor submits clinical response
  * Triggers AI Response Evaluation & Contribution Ledger Logging (Doc 1: Sec 7, 8; Doc 2: Sec 8, 10, 11)
  */
-router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.post('/', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const { queryId, content } = req.body;
     const doctorId = req.user.role === 'ADMIN' && req.body.doctorId ? req.body.doctorId : req.user._id.toString();
@@ -116,8 +116,8 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
 
     const doctor = await User.findById(doctorId);
     if (!doctor) return res.status(404).json({ message: 'Doctor not found' });
-    if (doctor.role !== 'DOCTOR') {
-      return res.status(403).json({ message: 'Only physicians can publish clinical responses.' });
+    if (doctor.role !== 'DOCTOR' || doctor.status !== 'VERIFIED') {
+      return res.status(403).json({ message: 'Only verified physicians can publish clinical responses.' });
     }
 
     const query = await Query.findById(queryId);
@@ -205,7 +205,7 @@ router.post('/', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, 
  * Doctor edits clinical response
  * Preserves immutable version history & re-evaluates AI quality (Doc 1: Sec 8, Doc 2: Sec 9, Doc 3: Sec 5)
  */
-router.put('/:id', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.put('/:id', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const { content, editReason = 'Clinical revision' } = req.body;
     const response = await Response.findById(req.params.id);
@@ -408,7 +408,7 @@ router.post('/:id/rate', authenticateToken, async (req, res) => {
 /**
  * Physician Peer Consensus & Endorsement (Doc 1: Sec 8, Doc 3: Sec 6)
  */
-router.post('/:id/endorse', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.post('/:id/endorse', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const doctorId = req.user.role === 'ADMIN' && req.body.doctorId ? req.body.doctorId : req.user._id.toString();
     const { note = '' } = req.body;

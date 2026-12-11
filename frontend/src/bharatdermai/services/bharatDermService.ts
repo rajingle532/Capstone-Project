@@ -9,7 +9,11 @@ import {
 import api from '../../api';
 
 const HISTORY_STORAGE_KEY = 'bytemed_skin_assessments_v1';
-const ML_API_URL = import.meta.env.VITE_ML_API_URL || 'http://localhost:8000';
+const EXPLICIT_ML_URL = import.meta.env.VITE_ML_API_URL || '';
+const IS_LOCAL_HOST =
+  typeof window === 'undefined' ||
+  ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const ML_API_URL = EXPLICIT_ML_URL || (IS_LOCAL_HOST ? 'http://localhost:8000' : '');
 
 function getAuthToken(): string | null {
   try {
@@ -49,33 +53,49 @@ function buildRealMlAssessment(
   };
 
   saveAssessmentToHistory(realResult);
-  if (getAuthToken()) {
-    api.post('/skin-assessments', realResult).catch(() => {});
-  }
+  persistAssessmentRemote(realResult);
   return realResult;
+}
+
+function persistAssessmentRemote(assessment: AssessmentResult): void {
+  if (!getAuthToken()) return;
+  api
+    .post('/skin-assessments', assessment)
+    .then(({ data }) => {
+      if (data && (data.imageUrl || data.saliencyMapUrl)) {
+        saveAssessmentToHistory({
+          ...assessment,
+          imageUrl: data.imageUrl || assessment.imageUrl,
+          saliencyMapUrl: data.saliencyMapUrl || assessment.saliencyMapUrl,
+        });
+      }
+    })
+    .catch(() => {});
 }
 
 /**
  * Queries FastAPI PyTorch Swin-CBM microservice health directly, with Node backend proxy fallback.
  */
 export async function checkMlServiceHealth(): Promise<{ online: boolean; modelCheckpoint?: string; device?: string }> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1800);
-    const res = await fetch(`${ML_API_URL}/health`, { signal: controller.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.status === 'ONLINE') {
-        return {
-          online: true,
-          modelCheckpoint: data?.modelCheckpoint,
-          device: data?.device,
-        };
+  if (ML_API_URL) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1800);
+      const res = await fetch(`${ML_API_URL}/health`, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.status === 'ONLINE') {
+          return {
+            online: true,
+            modelCheckpoint: data?.modelCheckpoint,
+            device: data?.device,
+          };
+        }
       }
+    } catch {
+      // Fall through to Node backend ML health proxy
     }
-  } catch {
-    // Fall through to Node backend ML health proxy
   }
   try {
     const { data } = await api.get('/ai/ml-health', { timeout: 2500 });
@@ -255,56 +275,101 @@ export async function forwardAssessmentToByteMedDoctors(params: {
   return data;
 }
 
+function getCurrentUserIdFromStorage(): string | null {
+  try {
+    const rawUser = sessionStorage.getItem('user') || localStorage.getItem('user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      if (parsed?.id) return String(parsed.id);
+    }
+    const token = getAuthToken();
+    if (!token || !token.includes('.')) return null;
+    const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(b64));
+    return payload?.id ? String(payload.id) : null;
+  } catch {
+    return null;
+  }
+}
+
+function getScopedHistoryStorageKey(): string | null {
+  const userId = getCurrentUserIdFromStorage();
+  if (userId) {
+    // Purge legacy shared cache key so prior or demo assessments never leak to another account
+    try {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    return `${HISTORY_STORAGE_KEY}_${userId}`;
+  }
+  return import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' ? HISTORY_STORAGE_KEY : null;
+}
+
 export async function fetchAssessmentHistoryFromServer(): Promise<AssessmentResult[]> {
   try {
     if (!getAuthToken()) return getAssessmentHistory();
     const { data } = await api.get<AssessmentResult[]>('/skin-assessments/me');
-    if (Array.isArray(data) && data.length > 0) {
-      const mergedMap = new Map<string, AssessmentResult>();
-      for (const item of data) mergedMap.set(item.id, item);
-      for (const localItem of getAssessmentHistory()) {
-        if (!mergedMap.has(localItem.id)) mergedMap.set(localItem.id, localItem);
-      }
-      const merged = Array.from(mergedMap.values()).sort(
+    if (Array.isArray(data)) {
+      const serverIds = new Set(data.map((d) => d.id));
+      const localRealOnly = getAssessmentHistory().filter(
+        (item) => !item.isDemoData && !serverIds.has(item.id)
+      );
+      const merged = [...data, ...localRealOnly].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-      try {
-        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(merged.slice(0, 20)));
-      } catch {
-        // ignore quota limits
+      const scopedKey = getScopedHistoryStorageKey();
+      if (scopedKey) {
+        try {
+          localStorage.setItem(scopedKey, JSON.stringify(merged.slice(0, 20)));
+        } catch {
+          // ignore quota limits
+        }
       }
       return merged;
     }
   } catch {
-    // Graceful fallback to cached local history
+    // Graceful fallback to user-scoped cached local history
   }
   return getAssessmentHistory();
 }
 
 export function getAssessmentHistory(): AssessmentResult[] {
+  const scopedKey = getScopedHistoryStorageKey();
+  if (!scopedKey) return [];
+  const allowDemoSeed =
+    import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && !getAuthToken();
   try {
-    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const raw = localStorage.getItem(scopedKey);
     if (!raw) {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(INITIAL_ASSESSMENT_HISTORY));
-      return INITIAL_ASSESSMENT_HISTORY;
+      if (allowDemoSeed) {
+        localStorage.setItem(scopedKey, JSON.stringify(INITIAL_ASSESSMENT_HISTORY));
+        return INITIAL_ASSESSMENT_HISTORY;
+      }
+      return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_ASSESSMENT_HISTORY;
+    if (!Array.isArray(parsed)) return allowDemoSeed ? INITIAL_ASSESSMENT_HISTORY : [];
+    const filtered = getAuthToken() ? parsed.filter((item) => !item?.isDemoData) : parsed;
+    if (filtered.length > 0) return filtered;
+    return allowDemoSeed ? INITIAL_ASSESSMENT_HISTORY : [];
   } catch {
-    return INITIAL_ASSESSMENT_HISTORY;
+    return allowDemoSeed ? INITIAL_ASSESSMENT_HISTORY : [];
   }
 }
 
 export function saveAssessmentToHistory(assessment: AssessmentResult): void {
+  const scopedKey = getScopedHistoryStorageKey();
+  if (!scopedKey) return;
   try {
     const existing = getAssessmentHistory();
     const updated = [assessment, ...existing.filter((item) => item.id !== assessment.id)].slice(0, 20);
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(scopedKey, JSON.stringify(updated));
   } catch {
     try {
       const existing = getAssessmentHistory();
       const lightweight = { ...assessment, imageUrl: '' };
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify([lightweight, ...existing].slice(0, 20)));
+      localStorage.setItem(scopedKey, JSON.stringify([lightweight, ...existing].slice(0, 20)));
     } catch {
       // ignore storage quota limits
     }

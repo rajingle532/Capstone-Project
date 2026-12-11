@@ -1,6 +1,19 @@
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+/**
+ * Resolves the Socket.IO server URL cleanly across localhost dev, Same-Origin Nginx (/), and split Vercel+Render HTTPS hosts.
+ */
+export function resolveSocketUrl() {
+  const explicit = (import.meta.env.VITE_SOCKET_URL || '').trim();
+  if (explicit) return explicit === '/' ? '/' : explicit.replace(/\/+$/, '');
+  const apiUrl = (import.meta.env.VITE_API_URL || '').trim();
+  if (apiUrl) {
+    return apiUrl.replace(/\/api\/?$/, '') || '/';
+  }
+  return 'http://localhost:5000';
+}
+
+const SOCKET_URL = resolveSocketUrl();
 
 let socketInstance = null;
 
@@ -14,7 +27,7 @@ function getStoredToken() {
 
 export function getSocket() {
   if (!socketInstance) {
-    socketInstance = io(SOCKET_URL, {
+    socketInstance = io(SOCKET_URL === '/' ? undefined : SOCKET_URL, {
       transports: ['websocket', 'polling'],
       autoConnect: true,
       auth: (cb) => cb({ token: getStoredToken() }),

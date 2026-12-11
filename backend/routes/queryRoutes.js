@@ -9,7 +9,8 @@ const { logAudit } = require('../services/auditService');
 const { createNotification } = require('../services/notificationService');
 const { recordContribution } = require('../services/reputationService');
 const { emitToRole, emitBroadcast } = require('../services/realtimeBus');
-const { optionalAuth, authenticateToken, requireRole } = require('../middleware/auth');
+const { optionalAuth, authenticateToken, requireRole, requireVerifiedDoctor } = require('../middleware/auth');
+const { persistMediaUrl } = require('../services/mediaStorage');
 
 const router = express.Router();
 
@@ -30,7 +31,7 @@ router.post('/simulate-triage', (req, res) => {
  * Real Voice Speech-to-Text Transcription via Gemini Multimodal Audio or Whisper API,
  * with explicit simulated preset mode when `voiceSampleType` is requested without audio.
  */
-router.post('/transcribe-voice', async (req, res) => {
+router.post('/transcribe-voice', authenticateToken, async (req, res) => {
   try {
     const { audioBase64, mimeType = 'audio/webm', language = 'auto', voiceSampleType } = req.body || {};
 
@@ -181,6 +182,14 @@ router.post('/', authenticateToken, async (req, res) => {
       currentMedications: Array.isArray(hp.currentMedications) ? hp.currentMedications : [],
     };
 
+    const storedImages = await Promise.all(
+      (Array.isArray(images) ? images : []).map(async (img) => ({
+        url: await persistMediaUrl(img?.url),
+        label: img?.label || 'Patient Clinical Upload',
+        aiObservation: img?.aiObservation || 'Image attached for physician visual triage',
+      }))
+    );
+
     const query = new Query({
       title: finalTitle,
       description: patientText,
@@ -199,11 +208,7 @@ router.post('/', authenticateToken, async (req, res) => {
           transcriptConfidence: voiceData.confidence || 0.94,
           isEditedByPatient: voiceData.isEdited || false
         } : { hasVoice: false },
-        images: images.map(img => ({
-          url: img.url,
-          label: img.label || 'Patient Clinical Upload',
-          aiObservation: img.aiObservation || 'Image attached for physician visual triage'
-        }))
+        images: storedImages
       },
       // Both legacy and modern AI contracts populated
       aiTriage: {
@@ -264,9 +269,13 @@ router.get('/', optionalAuth, async (req, res) => {
     const { category, patientId, status, myOnly } = req.query;
     const filter = { moderationStatus: { $ne: 'HIDDEN' } };
 
-    // Explicit patient filter or private view
+    // Explicit patient filter or private view (never expose anonymous identity correlation to third parties)
     if (patientId) {
       filter.patientId = patientId;
+      const isSelf = req.user && req.user._id.toString() === String(patientId);
+      if (!isSelf && req.user?.role !== 'ADMIN') {
+        filter.isAnonymous = { $ne: true };
+      }
     } else if (myOnly === 'true' && req.user && req.user.role === 'PATIENT') {
       filter.patientId = req.user._id;
     }
@@ -353,6 +362,10 @@ router.post('/:id/follow-up', authenticateToken, async (req, res) => {
     const query = await Query.findById(req.params.id);
     if (!query) return res.status(404).json({ message: 'Query not found' });
 
+    if (req.user.role !== 'ADMIN' && query.patientId.toString() !== patientId) {
+      return res.status(403).json({ message: 'Only the patient who created this consultation may ask a follow-up question.' });
+    }
+
     query.followUps.push({
       patientId,
       question: question.trim(),
@@ -400,7 +413,7 @@ router.post('/:id/follow-up', authenticateToken, async (req, res) => {
 /**
  * Verified Doctor replies to patient follow-up question (Doc 1: Sec 8, Doc 3: Sec 3)
  */
-router.post('/:id/follow-up/:followUpId/reply', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.post('/:id/follow-up/:followUpId/reply', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const { reply } = req.body;
     const doctorId = req.user.role === 'ADMIN' && req.body.doctorId ? req.body.doctorId : req.user._id.toString();
@@ -481,7 +494,11 @@ router.put('/:id/status', authenticateToken, async (req, res) => {
     if (!existingQuery) return res.status(404).json({ message: 'Query not found' });
 
     const isOwner = existingQuery.patientId?.toString() === req.user._id.toString();
-    if (!isOwner && !['DOCTOR', 'ADMIN'].includes(req.user.role)) {
+    const isVerifiedDoctor = req.user.role === 'DOCTOR' && req.user.status === 'VERIFIED';
+    if (status === 'CLOSED' && !isOwner && req.user.role !== 'ADMIN') {
+      return res.status(403).json({ message: 'Only the patient who posted this inquiry or an admin may close it.' });
+    }
+    if (!isOwner && !isVerifiedDoctor && req.user.role !== 'ADMIN') {
       return res.status(403).json({ message: 'Unauthorized status update on inquiry.' });
     }
 

@@ -15,7 +15,10 @@ const RANK_NAMES = [
 const UserSchema = new mongoose.Schema({
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
+  password: { type: String, default: null },
+  authProvider: { type: String, enum: ['LOCAL', 'GOOGLE', 'HYBRID'], default: 'LOCAL' },
+  googleId: { type: String, default: null, index: true },
+  avatarUrl: { type: String, default: '' },
   role: { type: String, enum: ['PATIENT', 'DOCTOR', 'ADMIN', 'MODERATOR'], default: 'PATIENT' },
   
   // Account state
@@ -24,6 +27,16 @@ const UserSchema = new mongoose.Schema({
     enum: ['ACTIVE', 'RESTRICTED', 'SUSPENDED', 'DEACTIVATED'], 
     default: 'ACTIVE' 
   },
+  tokenVersion: { type: Number, default: 0 },
+  emailVerified: { type: Boolean, default: true },
+  emailOtpHash: { type: String, default: null },
+  emailOtpExpiresAt: { type: Date, default: null },
+  emailOtpAttempts: { type: Number, default: 0 },
+  resetPasswordTokenHash: { type: String, default: null },
+  resetPasswordCodeHash: { type: String, default: null },
+  resetPasswordExpiresAt: { type: Date, default: null },
+  resetPasswordAttempts: { type: Number, default: 0 },
+  lastLoginAt: { type: Date },
 
   // Patient Safety & Health Profile (allergies, conditions, medications)
   healthProfile: {

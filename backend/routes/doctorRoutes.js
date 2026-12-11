@@ -10,6 +10,86 @@ const { authenticateToken, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
+const METERED_CACHE_TTL_MS = 5 * 60 * 1000;
+let meteredCache = { url: '', expiresAt: 0, servers: null };
+
+function buildStaticIceConfig() {
+  const rawStun = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  const iceServers = rawStun.map((urls) => ({ urls }));
+
+  const turnUrls = (process.env.TURN_URL || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
+  if (turnUrls.length > 0) {
+    const turnEntry = {
+      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+    };
+    if (process.env.TURN_USERNAME?.trim()) {
+      turnEntry.username = process.env.TURN_USERNAME.trim();
+    }
+    if (process.env.TURN_CREDENTIAL?.trim()) {
+      turnEntry.credential = process.env.TURN_CREDENTIAL.trim();
+    }
+    iceServers.push(turnEntry);
+  }
+
+  return {
+    iceServers,
+    turnConfigured: turnUrls.length > 0,
+    relayMode: turnUrls.length > 0 ? 'static-turn' : 'stun-only',
+  };
+}
+
+async function resolveIceConfig() {
+  const baseline = buildStaticIceConfig();
+  const meteredUrl = (process.env.METERED_TURN_API_URL || '').trim();
+  if (!meteredUrl || baseline.turnConfigured) {
+    return baseline;
+  }
+
+  const now = Date.now();
+  if (meteredCache.servers && meteredCache.url === meteredUrl && now < meteredCache.expiresAt) {
+    return {
+      iceServers: meteredCache.servers,
+      turnConfigured: true,
+      relayMode: 'metered-dynamic-turn',
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const resp = await fetch(meteredUrl, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (resp.ok) {
+      const payload = await resp.json();
+      const dynamicServers = Array.isArray(payload) ? payload : payload?.iceServers;
+      if (Array.isArray(dynamicServers) && dynamicServers.length > 0) {
+        const merged = [...baseline.iceServers, ...dynamicServers];
+        meteredCache = { url: meteredUrl, expiresAt: now + METERED_CACHE_TTL_MS, servers: merged };
+        return {
+          iceServers: merged,
+          turnConfigured: true,
+          relayMode: 'metered-dynamic-turn',
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('[ByteMed TURN] Metered credential fetch failed, falling back to static ICE:', err.message);
+  }
+
+  return baseline;
+}
+
+router.resolveIceConfig = resolveIceConfig;
+
 function isSelfOrAdmin(req, targetId) {
   return req.user?.role === 'ADMIN' || req.user?._id?.toString() === String(targetId);
 }
@@ -40,39 +120,69 @@ router.get('/available', async (req, res) => {
 });
 
 /**
- * Get WebRTC STUN/TURN ICE configuration for live video consultations
- * Authenticated users receive STUN relays + optional production TURN credentials from environment.
+ * Submit or update physician specialty & medical license credentials during onboarding/review
  */
-router.get('/ice-config', authenticateToken, (req, res) => {
-  const rawStun = (process.env.STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
-
-  const iceServers = rawStun.map((urls) => ({ urls }));
-
-  const turnUrls = (process.env.TURN_URL || '')
-    .split(',')
-    .map((u) => u.trim())
-    .filter(Boolean);
-
-  if (turnUrls.length > 0) {
-    const turnEntry = {
-      urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
-    };
-    if (process.env.TURN_USERNAME?.trim()) {
-      turnEntry.username = process.env.TURN_USERNAME.trim();
+router.put('/me/onboarding', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'DOCTOR') {
+      return res.status(403).json({ message: 'Physician account required for credential onboarding.' });
     }
-    if (process.env.TURN_CREDENTIAL?.trim()) {
-      turnEntry.credential = process.env.TURN_CREDENTIAL.trim();
+    const cleanSpecialty = typeof req.body?.specialty === 'string' && req.body.specialty.trim()
+      ? req.body.specialty.trim().slice(0, 60)
+      : '';
+    const cleanLicense = typeof req.body?.licenseNumber === 'string'
+      ? req.body.licenseNumber.trim().slice(0, 80)
+      : '';
+    const cleanCredentials = typeof req.body?.credentials === 'string'
+      ? req.body.credentials.trim().slice(0, 160)
+      : '';
+    const cleanBio = typeof req.body?.bio === 'string'
+      ? req.body.bio.trim().slice(0, 1000)
+      : undefined;
+
+    if (!cleanLicense && !cleanCredentials) {
+      return res.status(400).json({ message: 'Please provide your Medical License Number for verification review.' });
     }
-    iceServers.push(turnEntry);
+
+    const doctor = await User.findById(req.user._id);
+    if (!doctor) return res.status(404).json({ message: 'Doctor not found' });
+
+    const finalSpecialty = cleanSpecialty || doctor.specialty || 'General';
+    doctor.specialty = finalSpecialty;
+    doctor.credentials = cleanCredentials || `${finalSpecialty} - Lic #${cleanLicense}`;
+    if (cleanBio !== undefined) doctor.bio = cleanBio;
+    await doctor.save();
+
+    await logAudit({
+      actorId: doctor._id,
+      actorRole: doctor.role,
+      action: 'DOCTOR_CREDENTIALS_UPDATED',
+      targetType: 'DOCTOR',
+      targetId: doctor._id,
+      details: { specialty: doctor.specialty, hasLicense: true },
+    });
+
+    return res.json({
+      message: 'Medical credentials updated and queued for Admin verification.',
+      doctor: {
+        id: doctor._id,
+        specialty: doctor.specialty,
+        credentials: doctor.credentials,
+        status: doctor.status,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
+});
 
-  return res.json({
-    iceServers,
-    turnConfigured: turnUrls.length > 0,
-  });
+/**
+ * Get WebRTC STUN/TURN ICE configuration for live video consultations
+ * Supports either dynamic short-lived Metered API credentials (METERED_TURN_API_URL) or static TURN env vars.
+ */
+router.get('/ice-config', authenticateToken, async (req, res) => {
+  const config = await resolveIceConfig();
+  return res.json(config);
 });
 
 /**
@@ -92,12 +202,12 @@ router.put('/:id/approve', authenticateToken, async (req, res) => {
     await doctor.save();
 
     await logAudit({
-      actorId: doctor._id,
-      actorRole: 'SYSTEM',
+      actorId: req.user._id,
+      actorRole: req.user.role,
       action: 'DOCTOR_VERIFIED',
       targetType: 'DOCTOR',
       targetId: doctor._id,
-      details: { manualApproval: true }
+      details: { manualApproval: true, selfApproved: req.user._id.toString() === doctor._id.toString() }
     });
 
     res.json(doctor);
@@ -177,13 +287,23 @@ router.put('/:id/heartbeat', authenticateToken, async (req, res) => {
 /**
  * Check live session status for patient while waiting for doctor to accept
  */
-router.get('/session/:sessionId/status', async (req, res) => {
+router.get('/session/:sessionId/status', authenticateToken, async (req, res) => {
   try {
     const session = await LiveSession.findById(req.params.sessionId)
       .populate('doctorId', 'name specialty plusRank availability');
 
     if (!session) {
       return res.status(404).json({ message: 'Session not found' });
+    }
+
+    const callerId = req.user._id.toString();
+    const isParticipant =
+      req.user.role === 'ADMIN' ||
+      session.patientId?.toString() === callerId ||
+      session.doctorId?._id?.toString() === callerId ||
+      session.doctorId?.toString() === callerId;
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Unauthorized consultation status access.' });
     }
 
     // Check timeout per Doc 1 (Sec 10, 11) - 45s connection lease
@@ -212,10 +332,21 @@ router.get('/session/:sessionId/status', async (req, res) => {
 /**
  * Cancel session before acceptance (Patient cancels call)
  */
-router.post('/session/:sessionId/cancel', async (req, res) => {
+router.post('/session/:sessionId/cancel', authenticateToken, async (req, res) => {
   try {
     const session = await LiveSession.findById(req.params.sessionId);
-    if (session && ['RESERVED', 'CONNECTING'].includes(session.status)) {
+    if (!session) {
+      return res.status(404).json({ message: 'Session not found' });
+    }
+    const callerId = req.user._id.toString();
+    const isParticipant =
+      req.user.role === 'ADMIN' ||
+      session.patientId?.toString() === callerId ||
+      session.doctorId?.toString() === callerId;
+    if (!isParticipant) {
+      return res.status(403).json({ message: 'Unauthorized consultation cancellation.' });
+    }
+    if (['RESERVED', 'CONNECTING'].includes(session.status)) {
       session.status = 'CANCELLED';
       session.endedAt = new Date();
       await session.save();
@@ -232,7 +363,13 @@ router.post('/session/:sessionId/cancel', async (req, res) => {
  */
 router.post('/:id/book', authenticateToken, async (req, res) => {
   try {
-    const patientId = req.body?.patientId || (req.user.role === 'PATIENT' ? req.user._id : null);
+    if (req.body?.patientId && req.user.role !== 'ADMIN' && String(req.body.patientId) !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Cannot book consultations on behalf of another user.' });
+    }
+    if (String(req.params.id) === req.user._id.toString()) {
+      return res.status(400).json({ message: 'Physicians cannot book a live consultation with themselves.' });
+    }
+    const patientId = req.user.role === 'ADMIN' && req.body?.patientId ? req.body.patientId : req.user._id;
 
     // Atomic compare-and-swap: only reserve if currently AVAILABLE
     const doctor = await User.findOneAndUpdate(
@@ -564,13 +701,19 @@ router.post('/:id/end-session', authenticateToken, async (req, res) => {
  */
 router.get('/patient-records/:patientId', authenticateToken, async (req, res) => {
   try {
-    if (!isSelfOrAdmin(req, req.params.patientId) && req.user.role !== 'DOCTOR') {
+    const isSelfOrAdminCaller = isSelfOrAdmin(req, req.params.patientId);
+    const isVerifiedDoctor = req.user.role === 'DOCTOR' && req.user.status === 'VERIFIED';
+    if (!isSelfOrAdminCaller && !isVerifiedDoctor) {
       return res.status(403).json({ message: 'Unauthorized patient record access.' });
     }
-    const sessions = await LiveSession.find({ 
+    const filter = {
       patientId: req.params.patientId,
-      status: 'COMPLETED'
-    })
+      status: 'COMPLETED',
+    };
+    if (!isSelfOrAdminCaller && isVerifiedDoctor) {
+      filter.doctorId = req.user._id;
+    }
+    const sessions = await LiveSession.find(filter)
       .populate('doctorId', 'name specialty plusRank credentials averageAiScore')
       .sort({ endedAt: -1 });
 

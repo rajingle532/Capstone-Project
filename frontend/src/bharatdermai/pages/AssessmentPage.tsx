@@ -135,8 +135,8 @@ export const AssessmentPage: React.FC = () => {
                   {mlHealth.online
                     ? `Live ${mlHealth.modelCheckpoint || 'Swin-CBM'}${mlHealth.device ? ` (${mlHealth.device.toUpperCase()})` : ''}`
                     : lang === 'hi'
-                    ? 'डेमो / इंटरनेट मोड'
-                    : 'Internet / Demo fallback'}
+                    ? 'चिकित्सक समीक्षा मोड'
+                    : 'Physician Review Mode'}
                 </span>
               </span>
             </div>

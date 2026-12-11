@@ -7,11 +7,24 @@ import urllib.request
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
+_IS_HF_SPACE = bool(os.environ.get("SPACE_ID"))
+if _IS_HF_SPACE:
+    # Force-disable Node SSR proxy so Gradio Server / Uvicorn cleanly owns port 7860 on HF Spaces
+    os.environ["GRADIO_SSR_MODE"] = "false"
+    try:
+        # Must be imported before torch on Hugging Face ZeroGPU Spaces
+        import spaces  # type: ignore
+    except Exception:
+        spaces = None
+else:
+    spaces = None
+
 import numpy as np
 from PIL import Image, ImageOps
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from model_def import (
@@ -32,10 +45,39 @@ async def lifespan(application: FastAPI):
     yield
 
 
-app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+def _resolve_cors_origins() -> List[str]:
+    raw = os.getenv("CORS_ORIGIN", "").strip()
+    if raw and raw != "*":
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    if os.getenv("NODE_ENV", "").lower() == "production" or os.getenv("BYTEMED_ENV", "").lower() == "production":
+        return []
+    return [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "http://localhost:5000",
+        "http://127.0.0.1:5000",
+    ]
+
+
+_USING_GRADIO_SERVER = False
+if _IS_HF_SPACE:
+    try:
+        from gradio import Server as _GradioServer
+
+        app = _GradioServer(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+        _USING_GRADIO_SERVER = True
+        print("[ByteMed ML] Initialized Gradio 6 Server mode for Hugging Face Spaces")
+    except Exception as hf_srv_exc:
+        print(f"[ByteMed ML] gradio.Server unavailable, falling back to FastAPI: {hf_srv_exc}")
+        app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+else:
+    app = FastAPI(title="ByteMed Dermatology AI Inference API", version="1.1.0", lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_resolve_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -259,7 +301,7 @@ _MODEL_STATE: Optional[Dict[str, Any]] = None
 _AUTO_DOWNLOAD_ATTEMPTED: bool = False
 DEFAULT_WEIGHTS_URL = os.environ.get(
     "BYTEMED_CKPT_URL",
-    "https://github.com/rajingle532/Capstone-Project/releases/download/v1.0-weights/CBM_ByteMed_finetuned.pth",
+    "https://huggingface.co/spaces/OmkarRaj/bytemed-ml/resolve/main/CBM_ByteMed_finetuned.pth",
 )
 
 
@@ -310,12 +352,20 @@ def _try_download_finetuned_weights() -> bool:
     return False
 
 
+ROOT_CKPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CBM_ByteMed_finetuned.pth")
+
+
 def get_model_state() -> Dict[str, Any]:
     global _MODEL_STATE
     if _MODEL_STATE is None:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # On Hugging Face ZeroGPU Spaces, keep model execution on CPU inside the web process so
+        # API requests never hit ZeroGPU CUDA main-process init blocks or X-IP-Token rate limits.
+        force_cpu = _IS_HF_SPACE or os.environ.get("BYTEMED_FORCE_CPU", "").lower() == "true"
+        device = torch.device("cpu") if force_cpu else torch.device("cuda" if torch.cuda.is_available() else "cpu")
         if _is_valid_checkpoint(FINETUNED_CKPT_PATH):
             ckpt = FINETUNED_CKPT_PATH
+        elif _is_valid_checkpoint(ROOT_CKPT_PATH):
+            ckpt = ROOT_CKPT_PATH
         elif _is_valid_checkpoint(DEFAULT_CBM_TYPE2_CKPT):
             ckpt = DEFAULT_CBM_TYPE2_CKPT
         elif _try_download_finetuned_weights() and _is_valid_checkpoint(FINETUNED_CKPT_PATH):
@@ -585,6 +635,11 @@ def health():
             "expectedPaths": [FINETUNED_CKPT_PATH, DEFAULT_CBM_TYPE2_CKPT],
             "downloadUrl": DEFAULT_WEIGHTS_URL,
         }
+    except Exception as exc:
+        return {
+            "status": "OFFLINE",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     return {
         "status": "ONLINE",
         "modelCheckpoint": os.path.basename(state["checkpoint_path"]),
@@ -744,6 +799,54 @@ async def assess_skin_image(
     }
 
 
+@app.get("/", response_class=HTMLResponse)
+def root_status_page():
+    return """
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <title>ByteMed Swin-CBM Dermatology Inference API</title>
+        <style>
+          body { font-family: system-ui, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 20px; color: #0f172a; background: #f8fafc; }
+          .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05); }
+          .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #dcfce7; color: #166534; font-weight: 600; font-size: 12px; }
+          code { background: #f1f5f9; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
+        </style>
+      </head>
+      <body>
+        <div class="card">
+          <span class="badge">ByteMed Swin-CBM Online</span>
+          <h1>ByteMed Dermatology AI Inference API</h1>
+          <p>FastAPI + Swin-Tiny 96-Concept Bottleneck inference engine is active.</p>
+          <ul>
+            <li>Health Check: <a href="/health"><code>GET /health</code></a></li>
+            <li>Assessment API: <code>POST /v1/derm/assess</code></li>
+            <li>OpenAPI Docs: <a href="/docs"><code>GET /docs</code></a></li>
+          </ul>
+        </div>
+      </body>
+    </html>
+    """
+
+
+if _IS_HF_SPACE and spaces is not None and os.environ.get("SPACES_ZERO_GPU", "").lower() in ("1", "true"):
+    @spaces.GPU(duration=60)
+    def _hf_zerogpu_ready() -> str:
+        return "zerogpu-ready"
+
+
+if _USING_GRADIO_SERVER:
+    @app.api(name="health_status")
+    def _gradio_health_api() -> Dict[str, Any]:
+        return health()
+
+
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("ML_PORT", "8000")))
+    default_port = "7860" if _IS_HF_SPACE else "8000"
+    target_port = int(os.environ.get("PORT", os.environ.get("ML_PORT", default_port)))
+    if _USING_GRADIO_SERVER:
+        app.launch(server_name="0.0.0.0", server_port=target_port)
+    else:
+        import uvicorn
+        uvicorn.run(app, host="0.0.0.0", port=target_port)

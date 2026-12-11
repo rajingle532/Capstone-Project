@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 const Query = require('../models/Query');
-const { authenticateToken, requireRole } = require('../middleware/auth');
+const { authenticateToken, requireRole, requireVerifiedDoctor } = require('../middleware/auth');
 const { analyzeQuery } = require('../services/aiService');
 const { generateChatCompletion, generateStructuredJson, getLlmStatus } = require('../services/llmClient');
 
@@ -767,9 +767,11 @@ router.get('/ml-health', async (req, res) => {
 // GET /api/ai/fairness-benchmark — Clinical AI Equity & Holdout Evaluation Metrics (Admin / Moderator)
 router.get('/fairness-benchmark', authenticateToken, requireRole('ADMIN', 'MODERATOR'), async (req, res) => {
   try {
+    const mlCandidatePath = path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+    const bundledReportPath = path.join(__dirname, '..', 'benchmark_report.json');
     const reportPath =
       process.env.BENCHMARK_REPORT_PATH ||
-      path.join(__dirname, '..', '..', 'ml_service', 'benchmark_report.json');
+      (fs.existsSync(mlCandidatePath) ? mlCandidatePath : bundledReportPath);
     if (!fs.existsSync(reportPath)) {
       return res.status(404).json({
         available: false,
@@ -1067,7 +1069,7 @@ router.post('/vision-triage', authenticateToken, async (req, res) => {
  * Physician-only AI Clinical Scribe Copilot: drafts structured, allergy-aware clinical guidance
  * with red-flag escalation & follow-up points for human doctor review before publishing.
  */
-router.post('/doctor-draft', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req, res) => {
+router.post('/doctor-draft', authenticateToken, requireVerifiedDoctor, async (req, res) => {
   try {
     const {
       queryId = null,

@@ -19,6 +19,7 @@ import {
 } from '../services/bharatDermService';
 import { useLanguage } from '../context/languageContextStore';
 import AssessmentResults from '../components/assessment/AssessmentResults';
+import { resolveMediaUrl } from '../../api';
 
 type FilterTab = 'All' | AssessmentStatus;
 
@@ -123,12 +124,22 @@ export const AssessmentHistoryPage: React.FC = () => {
         {filtered.length === 0 ? (
           <div className="bg-white rounded-2xl border border-purple-100/90 p-10 text-center space-y-3">
             <p className="text-base font-bold text-slate-900">
-              {lang === 'hi' ? 'कोई आकलन नहीं मिला' : 'No assessments match this filter'}
+              {history.length === 0
+                ? lang === 'hi'
+                  ? 'अभी तक कोई त्वचा आकलन नहीं है'
+                  : 'No skin assessments yet'
+                : lang === 'hi'
+                ? 'कोई आकलन नहीं मिला'
+                : 'No assessments match this filter'}
             </p>
             <p className="text-sm text-slate-500">
-              {lang === 'hi'
-                ? 'नई त्वचा जांच शुरू करने के लिए ऊपर दिए गए बटन का उपयोग करें।'
-                : 'Start a new AI skin assessment or switch filter tabs above.'}
+              {history.length === 0
+                ? lang === 'hi'
+                  ? 'AI त्वचा विश्लेषण शुरू करने के लिए ऊपर "New Skin Assessment" पर क्लिक करें।'
+                  : 'Upload a skin photo from New Skin Assessment to generate your first confidential clinical screening.'
+                : lang === 'hi'
+                ? 'अन्य फ़िल्टर टैब चुनें या नया आकलन शुरू करें।'
+                : 'Switch filter tabs above or start a new AI skin assessment.'}
             </p>
           </div>
         ) : (
@@ -170,7 +181,7 @@ export const AssessmentHistoryPage: React.FC = () => {
                           <div className="w-10 h-10 rounded-lg bg-[#F8F9FE] border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
                             {item.imageUrl ? (
                               <img
-                                src={item.imageUrl}
+                                src={resolveMediaUrl(item.imageUrl)}
                                 alt={item.imageName}
                                 className="w-full h-full object-cover"
                               />

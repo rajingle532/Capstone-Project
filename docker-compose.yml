@@ -20,13 +20,17 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    environment:
+      BYTEMED_CKPT_URL: ${BYTEMED_CKPT_URL:-https://github.com/rajingle532/Capstone-Project/releases/download/v1.0-weights/CBM_ByteMed_finetuned.pth}
+      BYTEMED_CPU_TTA: ${BYTEMED_CPU_TTA:-false}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
     volumes:
-      - ./ml_service/weights:/app/weights:ro
+      - ./ml_service/weights:/app/weights
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 25s
       timeout: 10s
-      start_period: 30s
+      start_period: 90s
       retries: 3
 
   backend:
@@ -44,17 +48,32 @@ services:
       MONGODB_URI: mongodb://mongo:27017/bytemed
       ML_API_URL: http://ml_service:8000
       BENCHMARK_REPORT_PATH: /ml_service/benchmark_report.json
-      JWT_SECRET: ${JWT_SECRET:-bytemed_secret_key}
+      # Set a unique JWT_SECRET in .env before non-localhost deployment:
+      JWT_SECRET: ${JWT_SECRET:-bytemed_local_compose_dev_secret_change_me}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
+      ALLOW_DEMO_FASTTRACK: ${ALLOW_DEMO_FASTTRACK:-false}
+      MEDIA_UPLOAD_DIR: /app/uploads
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3-flash-preview}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       STUN_URLS: ${STUN_URLS:-stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302}
+      METERED_TURN_API_URL: ${METERED_TURN_API_URL:-}
       TURN_URL: ${TURN_URL:-}
       TURN_USERNAME: ${TURN_USERNAME:-}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     volumes:
       - ./ml_service/benchmark_report.json:/ml_service/benchmark_report.json:ro
+      - bytemed_uploads:/app/uploads
 
   frontend:
     build:
@@ -72,3 +91,4 @@ services:
 
 volumes:
   bytemed_mongo_data:
+  bytemed_uploads:

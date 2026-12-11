@@ -112,7 +112,11 @@ router.put('/cases/:id/action', authenticateToken, requireRole('ADMIN', 'MODERAT
       }
     } else if (actionTaken === 'SUSPENSION') {
       if (modCase.targetType === 'DOCTOR_PROFILE' || modCase.targetType === 'USER') {
-        await User.findByIdAndUpdate(modCase.targetId, { accountState: 'SUSPENDED', status: 'SUSPENDED' });
+        await User.findByIdAndUpdate(modCase.targetId, {
+          accountState: 'SUSPENDED',
+          status: 'SUSPENDED',
+          $inc: { tokenVersion: 1 },
+        });
       }
     }
 
@@ -163,6 +167,7 @@ router.put('/verifications/:id/decision', authenticateToken, requireRole('ADMIN'
     } else if (decision === 'SUSPENDED') {
       doctor.accountState = 'SUSPENDED';
       doctor.availability = 'OFFLINE';
+      doctor.tokenVersion = (doctor.tokenVersion || 0) + 1;
     }
     await doctor.save();
 

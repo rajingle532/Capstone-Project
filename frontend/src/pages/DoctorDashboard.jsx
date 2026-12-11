@@ -27,6 +27,7 @@ import { RankBadge, parseRankLevel, Button } from '../components/ui';
 import DoctorQueryCard from '../components/doctor/DoctorQueryCard';
 import ReputationModal from '../components/doctor/ReputationModal';
 import SessionsHistoryView from '../components/doctor/SessionsHistoryView';
+import { DEMO_MODE_ENABLED } from '../utils/demoAccounts';
 
 const CATEGORIES = ['All', 'General', 'Cardiology', 'Dermatology', 'Neurology', 'Pediatrics', 'Orthopedics'];
 
@@ -69,6 +70,10 @@ const DoctorDashboard = () => {
 
   const availability = user?.availability || 'OFFLINE';
   const [toggling, setToggling] = useState(false);
+  const [onboardingSpecialty, setOnboardingSpecialty] = useState(user?.specialty || 'General');
+  const [onboardingLicense, setOnboardingLicense] = useState('');
+  const [savingOnboarding, setSavingOnboarding] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
 
   const [reputationData, setReputationData] = useState(null);
   const [reputationModalOpen, setReputationModalOpen] = useState(false);

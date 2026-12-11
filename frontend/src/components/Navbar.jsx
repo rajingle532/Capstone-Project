@@ -5,11 +5,20 @@ import api from '../api';
 import { getSocket } from '../socket';
 import {
   LogOut, ShieldCheck, User, HeartPulse, Trophy, LayoutDashboard,
-  ChevronDown,
-  Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck
+  ChevronDown, Stethoscope, UserCheck, Clock,
+  Sparkles, ScanLine, History, BookOpen, Bell, Check, ClipboardCheck, Lock
 } from 'lucide-react';
 import RankBadge from './ui/RankBadge';
 import { parseRankLevel } from './ui/rankUtils';
+import { DEMO_ACCOUNTS, DEMO_MODE_ENABLED } from '../utils/demoAccounts';
+import SecurityAccountModal from './SecurityAccountModal';
+
+const DEMO_ICON_MAP = {
+  patient: UserCheck,
+  doctor: Stethoscope,
+  pending: Clock,
+  admin: ShieldCheck,
+};
 
 const Navbar = () => {
   const { user, logout } = useContext(AuthContext);
@@ -20,6 +29,8 @@ const Navbar = () => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [switching, setSwitching] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
   const dropdownRef = useRef(null);
   const notifRef = useRef(null);
@@ -491,8 +502,69 @@ const Navbar = () => {
                     </div>
                   )}
 
-                  {/* Sign Out Button */}
-                  <div className="pt-2 border-t border-slate-100">
+                  {/* One-Click Demo Role Switcher (Dev / explicit demo showcase builds only) */}
+                  {DEMO_MODE_ENABLED && DEMO_ACCOUNTS.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold uppercase tracking-wider flex items-center justify-between text-slate-500">
+                        <span>Quick-Switch Role</span>
+                        <span className="text-xs font-medium text-[#5B2BE0]">Demo Sandbox</span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {DEMO_ACCOUNTS.map(acc => {
+                          const isCurrent = user.email === acc.email;
+                          const Icon = DEMO_ICON_MAP[acc.iconType] || User;
+
+                          return (
+                            <button
+                              key={acc.email}
+                              disabled={switching || isCurrent}
+                              onClick={() => handleSwitchAccount(acc)}
+                              className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-all cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-purple-50 border border-purple-200 text-[#5B2BE0] font-semibold'
+                                  : 'bg-slate-50 hover:bg-purple-50/60 border border-slate-200 text-slate-700 hover:border-purple-200'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <Icon className={`w-4 h-4 flex-shrink-0 ${
+                                  isCurrent ? 'text-[#5B2BE0]' : 'text-slate-500'
+                                }`} />
+                                <div className="truncate">
+                                  <div className="font-semibold truncate">{acc.label}</div>
+                                  <div className="text-xs truncate text-slate-500">{acc.desc}</div>
+                                </div>
+                              </div>
+
+                              {isCurrent ? (
+                                <span className="text-xs font-bold px-2 py-0.5 rounded border text-[#5B2BE0] bg-white border-purple-200">
+                                  Active
+                                </span>
+                              ) : (
+                                <span className="text-xs font-medium text-slate-500">
+                                  Switch
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Account Security & Sign Out */}
+                  <div className="pt-2 border-t border-slate-100 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setSecurityModalOpen(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl text-xs font-semibold border border-transparent flex items-center justify-center space-x-1.5 transition cursor-pointer text-slate-700 hover:text-[#5B2BE0] hover:bg-purple-50 hover:border-purple-200"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Password & Sessions</span>
+                    </button>
                     <button
                       onClick={handleLogout}
                       className="w-full py-2.5 px-3 rounded-xl text-xs font-semibold border border-transparent flex items-center justify-center space-x-1.5 transition cursor-pointer text-rose-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200"
@@ -526,6 +598,12 @@ const Navbar = () => {
 
         </div>
       </div>
+      {securityModalOpen && (
+        <SecurityAccountModal
+          onClose={() => setSecurityModalOpen(false)}
+          onSignedOutAll={() => navigate('/login')}
+        />
+      )}
     </header>
   );
 };

@@ -3,13 +3,23 @@
   "version": "1.0.0",
   "description": "ByteMed Healthcare Core Backend",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test test_unit.js",
+    "test:e2e": "node test_e2e_full.js",
     "dev": "node --watch server.js",
     "seed": "node seed.js",
+    "init:prod": "node init_realworld.js",
     "start": "node server.js"
   },
-  "keywords": ["bytemed", "telehealth", "ai-triage", "healthcare"],
+  "keywords": [
+    "bytemed",
+    "telehealth",
+    "ai-triage",
+    "healthcare"
+  ],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
@@ -18,8 +28,10 @@
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "google-auth-library": "^11.4.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.10.1",
+    "nodemailer": "^10.6.6",
     "socket.io": "^4.8.4"
   }
 }
