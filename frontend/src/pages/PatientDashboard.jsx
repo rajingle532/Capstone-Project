@@ -4,9 +4,11 @@ import { useToast } from '../context/useToast';
 import api, { resolveMediaUrl } from '../api';
 import { getSocket } from '../socket';
 import Navbar from '../components/Navbar';
+import ReportModal from '../components/ReportModal';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  Flag,
   Send,
   HeartPulse,
   Video,
@@ -2658,6 +2660,68 @@ const PatientDashboard = () => {
 // =============================================================================
 // SUBCOMPONENT: STRUCTURED PHYSICIAN RESPONSES
 // =============================================================================
+function parseStructuredAdvice(text) {
+  if (!text) return { summary: '', steps: [], warning: '', note: '' };
+
+  const lines = text.split('\n');
+  let currentSection = 'summary';
+  let summaryLines = [];
+  const stepsLines = [];
+  const warningLines = [];
+  const noteLines = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (/^(?:Recommended Steps|Next Steps|Plan of Care|Suggested Actions|What you should do):?/i.test(trimmed)) {
+      currentSection = 'steps';
+      continue;
+    }
+    if (/^(?:When to Seek In-Person Care|Immediate Action Required|When to Seek Immediate Care|🚨 CRITICAL EMERGENCY ADVICE|Red Flags|Emergency Warning):?/i.test(trimmed)) {
+      currentSection = 'warning';
+      continue;
+    }
+    if (/^(?:Note|Medical Disclaimer|Important Note|Follow-up):?/i.test(trimmed)) {
+      currentSection = 'note';
+      continue;
+    }
+
+    if (currentSection === 'steps') {
+      const cleanStep = trimmed.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '');
+      if (cleanStep) stepsLines.push(cleanStep);
+    } else if (currentSection === 'warning') {
+      const cleanWarn = trimmed.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, '');
+      if (cleanWarn) warningLines.push(cleanWarn);
+    } else if (currentSection === 'note') {
+      noteLines.push(trimmed);
+    } else {
+      summaryLines.push(trimmed);
+    }
+  }
+
+  if (stepsLines.length === 0) {
+    const retainedSummary = [];
+    for (const l of summaryLines) {
+      if (/^[-*•]\s+/.test(l) || /^\d+[.)]\s+/.test(l)) {
+        stepsLines.push(l.replace(/^[-*•]\s+/, '').replace(/^\d+[.)]\s+/, ''));
+      } else {
+        retainedSummary.push(l);
+      }
+    }
+    if (stepsLines.length > 0) {
+      summaryLines = retainedSummary;
+    }
+  }
+
+  return {
+    summary: summaryLines.join(' '),
+    steps: stepsLines,
+    warning: warningLines.join(' '),
+    note: noteLines.join(' ')
+  };
+}
+
 const ResponsesSection = ({ queryId }) => {
   const [responses, setResponses] = useState([]);
   const [loading, setLoading] = useState(true);
