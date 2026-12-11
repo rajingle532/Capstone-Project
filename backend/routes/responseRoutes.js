@@ -224,8 +224,19 @@ router.put('/:id', authenticateToken, requireRole('DOCTOR', 'ADMIN'), async (req
       content
     );
 
-    // 2. Update current content and append new immutable version
+    // 2. Update current content, re-translate if needed, and append new immutable version
     response.currentContent = content;
+    if (
+      query?.wasTranslated &&
+      query?.originalLanguage &&
+      query.originalLanguage.toLowerCase() !== 'english'
+    ) {
+      response.translatedLanguage = query.originalLanguage;
+      response.translatedContent = await translateToLanguage(content, query.originalLanguage);
+    } else {
+      response.translatedLanguage = '';
+      response.translatedContent = '';
+    }
     response.aiEvaluation = aiEvaluation;
     response.versions.push({
       content,

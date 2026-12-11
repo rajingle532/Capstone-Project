@@ -42,6 +42,8 @@ Respond ONLY with valid JSON in this exact format (no markdown fences):
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.1,
+          maxOutputTokens: 1024,
+          thinkingConfig: { thinkingBudget: 0 },
           responseMimeType: 'application/json'
         }
       })
@@ -111,7 +113,11 @@ Respond ONLY with the translated text (no markdown fences or extra commentary).`
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2 }
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 1024,
+          thinkingConfig: { thinkingBudget: 0 }
+        }
       })
     });
 

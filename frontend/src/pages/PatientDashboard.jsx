@@ -589,7 +589,6 @@ const PatientDashboard = () => {
           const blob = new Blob(mediaChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
           if (blob.size < 400) return;
 
-          setTranscribingSample(true);
           try {
             const audioBase64 = await new Promise((resolve, reject) => {
               const reader = new FileReader();
@@ -621,8 +620,6 @@ const PatientDashboard = () => {
             }
           } catch (err) {
             toast.error(err?.response?.data?.error || 'Could not transcribe voice recording.');
-          } finally {
-            setTranscribingSample(false);
           }
         };
 
